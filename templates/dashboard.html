@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bybit Trading Bot - Dashboard</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="dashboard-page">
+    <nav class="navbar">
+        <div class="nav-brand">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                <path d="M2 17l10 5 10-5"/>
+                <path d="M2 12l10 5 10-5"/>
+            </svg>
+            <span>Bybit Trading Bot</span>
+        </div>
+        <div class="nav-actions">
+            <span class="status-badge {% if api_configured %}status-active{% else %}status-inactive{% endif %}">
+                {% if api_configured %}API Connected{% else %}API Not Configured{% endif %}
+            </span>
+            <a href="/logout" class="btn btn-outline">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                    <polyline points="16 17 21 12 16 7"/>
+                    <line x1="21" y1="12" x2="9" y2="12"/>
+                </svg>
+                Logout
+            </a>
+        </div>
+    </nav>
+
+    <main class="dashboard-content">
+        <div class="dashboard-header">
+            <h1>Trading Dashboard</h1>
+            <p>Monitor your automated trading signals and orders</p>
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-icon stat-icon-blue">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"/>
+                        <polyline points="12 6 12 12 16 14"/>
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span class="stat-label">Status</span>
+                    <span class="stat-value" id="bot-status">Active</span>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon stat-icon-green">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="12" y1="1" x2="12" y2="23"/>
+                        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span class="stat-label">Balance</span>
+                    <span class="stat-value" id="account-balance">--</span>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon stat-icon-purple">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span class="stat-label">Open Positions</span>
+                    <span class="stat-value" id="position-count">--</span>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon stat-icon-orange">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                        <polyline points="22 4 12 14.01 9 11.01"/>
+                    </svg>
+                </div>
+                <div class="stat-info">
+                    <span class="stat-label">Signals Today</span>
+                    <span class="stat-value" id="signals-count">{{ logs|length }}</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="dashboard-grid">
+            <section class="card webhook-info">
+                <div class="card-header">
+                    <h2>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                        </svg>
+                        Webhook Endpoint
+                    </h2>
+                </div>
+                <div class="card-body">
+                    <div class="webhook-url">
+                        <code id="webhook-url">Loading...</code>
+                        <button class="btn btn-icon" onclick="copyWebhook()" title="Copy URL">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="webhook-example">
+                        <h4>Example Payload</h4>
+                        <pre>{
+  "password": "your_webhook_password",
+  "symbol": "BTCUSDT",
+  "side": "buy",
+  "qty": "0.001",
+  "order_type": "Market"
+}</pre>
+                    </div>
+                </div>
+            </section>
+
+            <section class="card activity-log">
+                <div class="card-header">
+                    <h2>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                            <polyline points="14 2 14 8 20 8"/>
+                            <line x1="16" y1="13" x2="8" y2="13"/>
+                            <line x1="16" y1="17" x2="8" y2="17"/>
+                            <polyline points="10 9 9 9 8 9"/>
+                        </svg>
+                        Recent Activity
+                    </h2>
+                    <button class="btn btn-sm" onclick="refreshLogs()">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="23 4 23 10 17 10"/>
+                            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                        </svg>
+                        Refresh
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div class="log-list" id="log-list">
+                        {% if logs %}
+                            {% for log in logs %}
+                            <div class="log-item log-{{ log.status }}">
+                                <div class="log-time">{{ log.timestamp }}</div>
+                                <div class="log-content">
+                                    <span class="log-action">{{ log.action }}</span>
+                                    <span class="log-details">{{ log.details }}</span>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        {% else %}
+                            <div class="empty-state">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="10"/>
+                                    <line x1="12" y1="8" x2="12" y2="12"/>
+                                    <line x1="12" y1="16" x2="12.01" y2="16"/>
+                                </svg>
+                                <p>No activity yet. Webhook signals will appear here.</p>
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <section class="card positions-card">
+            <div class="card-header">
+                <h2>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+                        <line x1="8" y1="21" x2="16" y2="21"/>
+                        <line x1="12" y1="17" x2="12" y2="21"/>
+                    </svg>
+                    Open Positions
+                </h2>
+                <button class="btn btn-sm" onclick="refreshPositions()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="23 4 23 10 17 10"/>
+                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                    </svg>
+                    Refresh
+                </button>
+            </div>
+            <div class="card-body">
+                <div id="positions-container">
+                    <div class="empty-state">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                        </svg>
+                        <p>Loading positions...</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="dashboard-footer">
+        <p>Bybit Trading Bot - Webhook Automation System</p>
+    </footer>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const protocol = window.location.protocol;
+            const host = window.location.host;
+            const webhookUrl = `${protocol}//${host}/tv-webhook`;
+            document.getElementById('webhook-url').textContent = webhookUrl;
+
+            fetchBalance();
+            fetchPositions();
+        });
+
+        function copyWebhook() {
+            const url = document.getElementById('webhook-url').textContent;
+            navigator.clipboard.writeText(url).then(() => {
+                alert('Webhook URL copied to clipboard!');
+            });
+        }
+
+        async function fetchBalance() {
+            try {
+                const response = await fetch('/api/balance');
+                const data = await response.json();
+                if (data.result && data.result.list && data.result.list.length > 0) {
+                    const wallet = data.result.list[0];
+                    const equity = parseFloat(wallet.totalEquity || 0).toFixed(2);
+                    document.getElementById('account-balance').textContent = `$${equity}`;
+                } else if (data.error) {
+                    document.getElementById('account-balance').textContent = 'Not connected';
+                }
+            } catch (e) {
+                document.getElementById('account-balance').textContent = 'Error';
+            }
+        }
+
+        async function fetchPositions() {
+            try {
+                const response = await fetch('/api/positions');
+                const data = await response.json();
+                const container = document.getElementById('positions-container');
+                const countEl = document.getElementById('position-count');
+
+                if (data.result && data.result.list) {
+                    const positions = data.result.list.filter(p => parseFloat(p.size) > 0);
+                    countEl.textContent = positions.length;
+
+                    if (positions.length === 0) {
+                        container.innerHTML = `
+                            <div class="empty-state">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                                </svg>
+                                <p>No open positions</p>
+                            </div>
+                        `;
+                    } else {
+                        container.innerHTML = `
+                            <table class="positions-table">
+                                <thead>
+                                    <tr>
+                                        <th>Symbol</th>
+                                        <th>Side</th>
+                                        <th>Size</th>
+                                        <th>Entry Price</th>
+                                        <th>Unrealized PnL</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${positions.map(p => `
+                                        <tr>
+                                            <td><strong>${p.symbol}</strong></td>
+                                            <td class="${p.side === 'Buy' ? 'text-green' : 'text-red'}">${p.side}</td>
+                                            <td>${p.size}</td>
+                                            <td>$${parseFloat(p.avgPrice).toFixed(2)}</td>
+                                            <td class="${parseFloat(p.unrealisedPnl) >= 0 ? 'text-green' : 'text-red'}">
+                                                $${parseFloat(p.unrealisedPnl).toFixed(2)}
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        `;
+                    }
+                } else if (data.error) {
+                    countEl.textContent = '--';
+                    container.innerHTML = `
+                        <div class="empty-state">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="10"/>
+                                <line x1="12" y1="8" x2="12" y2="12"/>
+                                <line x1="12" y1="16" x2="12.01" y2="16"/>
+                            </svg>
+                            <p>API not configured</p>
+                        </div>
+                    `;
+                }
+            } catch (e) {
+                document.getElementById('position-count').textContent = '--';
+            }
+        }
+
+        async function refreshLogs() {
+            try {
+                const response = await fetch('/api/logs');
+                const data = await response.json();
+                const container = document.getElementById('log-list');
+
+                if (data.logs && data.logs.length > 0) {
+                    container.innerHTML = data.logs.map(log => `
+                        <div class="log-item log-${log.status}">
+                            <div class="log-time">${log.timestamp}</div>
+                            <div class="log-content">
+                                <span class="log-action">${log.action}</span>
+                                <span class="log-details">${log.details}</span>
+                            </div>
+                        </div>
+                    `).join('');
+                    document.getElementById('signals-count').textContent = data.logs.length;
+                } else {
+                    container.innerHTML = `
+                        <div class="empty-state">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="10"/>
+                                <line x1="12" y1="8" x2="12" y2="12"/>
+                                <line x1="12" y1="16" x2="12.01" y2="16"/>
+                            </svg>
+                            <p>No activity yet. Webhook signals will appear here.</p>
+                        </div>
+                    `;
+                }
+            } catch (e) {
+                console.error('Failed to refresh logs:', e);
+            }
+        }
+
+        function refreshPositions() {
+            fetchPositions();
+        }
+    </script>
+</body>
+</html>

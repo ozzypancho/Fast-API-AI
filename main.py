@@ -1,0 +1,329 @@
+import os
+import time
+import hmac
+import hashlib
+import json
+from datetime import datetime
+from typing import Optional
+
+from fastapi import FastAPI, Request, Form, HTTPException, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+import httpx
+
+app = FastAPI(title="Bybit Trading Bot")
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
+templates = Jinja2Templates(directory="templates")
+
+BYBIT_API_KEY = os.getenv("BYBIT_API_KEY", "")
+BYBIT_API_SECRET = os.getenv("BYBIT_API_SECRET", "")
+WEBHOOK_PASSWORD = os.getenv("WEBHOOK_PASSWORD", "")
+SESSION_SECRET = os.getenv("SESSION_SECRET", "default-session-secret")
+DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "admin")
+
+BYBIT_BASE_URL = "https://api.bybit.com"
+
+webhook_logs = []
+MAX_LOGS = 50
+
+
+def generate_signature(params: dict, secret: str) -> str:
+    param_str = "&".join([f"{k}={v}" for k, v in sorted(params.items())])
+    return hmac.new(
+        secret.encode("utf-8"),
+        param_str.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()
+
+
+def get_session_token(password: str) -> str:
+    return hmac.new(
+        SESSION_SECRET.encode("utf-8"),
+        password.encode("utf-8"),
+        hashlib.sha256
+    ).hexdigest()[:32]
+
+
+def verify_session(request: Request) -> bool:
+    token = request.cookies.get("session_token")
+    if not token:
+        return False
+    expected = get_session_token(DASHBOARD_PASSWORD)
+    return hmac.compare_digest(token, expected)
+
+
+def add_log(action: str, details: str, status: str = "info"):
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    webhook_logs.insert(0, {
+        "timestamp": timestamp,
+        "action": action,
+        "details": details,
+        "status": status
+    })
+    if len(webhook_logs) > MAX_LOGS:
+        webhook_logs.pop()
+
+
+async def place_bybit_order(
+    symbol: str,
+    side: str,
+    qty: str,
+    order_type: str = "Market",
+    category: str = "linear"
+) -> dict:
+    if not BYBIT_API_KEY or not BYBIT_API_SECRET:
+        return {"error": "Bybit API credentials not configured"}
+
+    timestamp = str(int(time.time() * 1000))
+    recv_window = "5000"
+
+    order_params = {
+        "category": category,
+        "symbol": symbol,
+        "side": side,
+        "orderType": order_type,
+        "qty": qty,
+        "timeInForce": "GTC"
+    }
+
+    params_for_sign = {
+        "api_key": BYBIT_API_KEY,
+        "timestamp": timestamp,
+        "recv_window": recv_window,
+        **order_params
+    }
+
+    signature = generate_signature(params_for_sign, BYBIT_API_SECRET)
+
+    headers = {
+        "X-BAPI-API-KEY": BYBIT_API_KEY,
+        "X-BAPI-TIMESTAMP": timestamp,
+        "X-BAPI-RECV-WINDOW": recv_window,
+        "X-BAPI-SIGN": signature,
+        "Content-Type": "application/json"
+    }
+
+    async with httpx.AsyncClient() as client:
+        try:
+            response = await client.post(
+                f"{BYBIT_BASE_URL}/v5/order/create",
+                headers=headers,
+                json=order_params,
+                timeout=10.0
+            )
+            return response.json()
+        except httpx.RequestError as e:
+            return {"error": f"Request failed: {str(e)}"}
+
+
+async def get_wallet_balance(account_type: str = "UNIFIED") -> dict:
+    if not BYBIT_API_KEY or not BYBIT_API_SECRET:
+        return {"error": "Bybit API credentials not configured"}
+
+    timestamp = str(int(time.time() * 1000))
+    recv_window = "5000"
+
+    params = {
+        "api_key": BYBIT_API_KEY,
+        "timestamp": timestamp,
+        "recv_window": recv_window,
+        "accountType": account_type
+    }
+
+    signature = generate_signature(params, BYBIT_API_SECRET)
+
+    headers = {
+        "X-BAPI-API-KEY": BYBIT_API_KEY,
+        "X-BAPI-TIMESTAMP": timestamp,
+        "X-BAPI-RECV-WINDOW": recv_window,
+        "X-BAPI-SIGN": signature
+    }
+
+    async with httpx.AsyncClient() as client:
+        try:
+            response = await client.get(
+                f"{BYBIT_BASE_URL}/v5/account/wallet-balance",
+                headers=headers,
+                params={"accountType": account_type},
+                timeout=10.0
+            )
+            return response.json()
+        except httpx.RequestError as e:
+            return {"error": f"Request failed: {str(e)}"}
+
+
+async def get_positions(category: str = "linear", symbol: Optional[str] = None) -> dict:
+    if not BYBIT_API_KEY or not BYBIT_API_SECRET:
+        return {"error": "Bybit API credentials not configured"}
+
+    timestamp = str(int(time.time() * 1000))
+    recv_window = "5000"
+
+    params = {
+        "api_key": BYBIT_API_KEY,
+        "timestamp": timestamp,
+        "recv_window": recv_window,
+        "category": category
+    }
+    if symbol:
+        params["symbol"] = symbol
+
+    signature = generate_signature(params, BYBIT_API_SECRET)
+
+    headers = {
+        "X-BAPI-API-KEY": BYBIT_API_KEY,
+        "X-BAPI-TIMESTAMP": timestamp,
+        "X-BAPI-RECV-WINDOW": recv_window,
+        "X-BAPI-SIGN": signature
+    }
+
+    query_params = {"category": category}
+    if symbol:
+        query_params["symbol"] = symbol
+
+    async with httpx.AsyncClient() as client:
+        try:
+            response = await client.get(
+                f"{BYBIT_BASE_URL}/v5/position/list",
+                headers=headers,
+                params=query_params,
+                timeout=10.0
+            )
+            return response.json()
+        except httpx.RequestError as e:
+            return {"error": f"Request failed: {str(e)}"}
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root(request: Request):
+    if verify_session(request):
+        return RedirectResponse(url="/dashboard", status_code=302)
+    return templates.TemplateResponse("login.html", {
+        "request": request,
+        "error": None
+    })
+
+
+@app.post("/login")
+async def login(request: Request, password: str = Form(...)):
+    if hmac.compare_digest(password, DASHBOARD_PASSWORD):
+        response = RedirectResponse(url="/dashboard", status_code=302)
+        token = get_session_token(DASHBOARD_PASSWORD)
+        response.set_cookie(
+            key="session_token",
+            value=token,
+            httponly=True,
+            secure=True,
+            samesite="lax",
+            max_age=86400
+        )
+        add_log("Login", "Successful dashboard login", "success")
+        return response
+    add_log("Login", "Failed login attempt", "error")
+    return templates.TemplateResponse("login.html", {
+        "request": request,
+        "error": "Invalid password"
+    })
+
+
+@app.get("/logout")
+async def logout():
+    response = RedirectResponse(url="/", status_code=302)
+    response.delete_cookie("session_token")
+    return response
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+async def dashboard(request: Request):
+    if not verify_session(request):
+        return RedirectResponse(url="/", status_code=302)
+    
+    response = templates.TemplateResponse("dashboard.html", {
+        "request": request,
+        "logs": webhook_logs[:10],
+        "api_configured": bool(BYBIT_API_KEY and BYBIT_API_SECRET)
+    })
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
+@app.post("/tv-webhook")
+async def tradingview_webhook(request: Request):
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        add_log("Webhook", "Invalid JSON payload", "error")
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+
+    password = body.get("password", "")
+    if not WEBHOOK_PASSWORD or not hmac.compare_digest(password, WEBHOOK_PASSWORD):
+        add_log("Webhook", "Unauthorized webhook attempt", "error")
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    symbol = body.get("symbol", "BTCUSDT")
+    side = body.get("side", "").capitalize()
+    qty = body.get("qty", "0.001")
+    order_type = body.get("order_type", "Market")
+
+    if side not in ["Buy", "Sell"]:
+        add_log("Webhook", f"Invalid side: {side}", "error")
+        raise HTTPException(status_code=400, detail="Invalid side parameter")
+
+    add_log("Webhook", f"Received signal: {side} {qty} {symbol}", "info")
+
+    result = await place_bybit_order(
+        symbol=symbol,
+        side=side,
+        qty=str(qty),
+        order_type=order_type
+    )
+
+    if "error" in result:
+        add_log("Order", f"Failed: {result['error']}", "error")
+        return JSONResponse({"status": "error", "message": result["error"]})
+
+    ret_code = result.get("retCode", -1)
+    if ret_code == 0:
+        order_id = result.get("result", {}).get("orderId", "unknown")
+        add_log("Order", f"Success: {side} {qty} {symbol} (ID: {order_id})", "success")
+        return JSONResponse({"status": "success", "result": result})
+    else:
+        msg = result.get("retMsg", "Unknown error")
+        add_log("Order", f"Bybit error: {msg}", "error")
+        return JSONResponse({"status": "error", "message": msg})
+
+
+@app.get("/api/balance")
+async def api_balance(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    result = await get_wallet_balance()
+    return JSONResponse(result)
+
+
+@app.get("/api/positions")
+async def api_positions(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    result = await get_positions()
+    return JSONResponse(result)
+
+
+@app.get("/api/logs")
+async def api_logs(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return JSONResponse({"logs": webhook_logs[:20]})
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "timestamp": datetime.now().isoformat()}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=5000)
