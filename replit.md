@@ -31,17 +31,22 @@ static/
 - `GET /health` - Health check endpoint
 
 ### Environment Variables Required
+
+**Required for dashboard access:**
+- `DASHBOARD_PASSWORD` - Password to access the web dashboard (required)
+- `SESSION_SECRET` - Secret for session token generation (recommended)
+
+**Required for trading:**
 - `BYBIT_API_KEY` - Bybit API key (secret)
 - `BYBIT_API_SECRET` - Bybit API secret (secret)
 - `WEBHOOK_PASSWORD` - Password for authenticating webhook requests (secret)
-- `DASHBOARD_PASSWORD` - Password to access the web dashboard
-- `SESSION_SECRET` - Secret for session token generation
 
 ## Security Features
 - HTTP-only cookies for session management
-- HMAC signature verification for Bybit API calls
+- Automatic HTTPS detection for secure cookies
+- Bybit V5 HMAC signature verification
 - Webhook password protection for trading signals
-- Secure session token generation
+- No default passwords - all credentials must be configured
 
 ## Webhook Payload Format
 ```json
@@ -65,5 +70,7 @@ The application runs on port 5000 using uvicorn.
 ## Recent Changes
 - Initial project setup with FastAPI backend
 - Created modern login and dashboard UI
-- Integrated Bybit V5 API for futures trading
+- Integrated Bybit V5 API for futures trading with correct signing
 - Added position monitoring and activity logs
+- Fixed cookie security for HTTP/HTTPS environments
+- Removed insecure default passwords

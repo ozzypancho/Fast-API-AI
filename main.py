@@ -21,8 +21,8 @@ templates = Jinja2Templates(directory="templates")
 BYBIT_API_KEY = os.getenv("BYBIT_API_KEY", "")
 BYBIT_API_SECRET = os.getenv("BYBIT_API_SECRET", "")
 WEBHOOK_PASSWORD = os.getenv("WEBHOOK_PASSWORD", "")
-SESSION_SECRET = os.getenv("SESSION_SECRET", "default-session-secret")
-DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "admin")
+SESSION_SECRET = os.getenv("SESSION_SECRET", "")
+DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "")
 
 BYBIT_BASE_URL = "https://api.bybit.com"
 
@@ -30,16 +30,18 @@ webhook_logs = []
 MAX_LOGS = 50
 
 
-def generate_signature(params: dict, secret: str) -> str:
-    param_str = "&".join([f"{k}={v}" for k, v in sorted(params.items())])
+def generate_bybit_signature(timestamp: str, api_key: str, recv_window: str, payload: str, secret: str) -> str:
+    sign_str = f"{timestamp}{api_key}{recv_window}{payload}"
     return hmac.new(
         secret.encode("utf-8"),
-        param_str.encode("utf-8"),
+        sign_str.encode("utf-8"),
         hashlib.sha256
     ).hexdigest()
 
 
 def get_session_token(password: str) -> str:
+    if not SESSION_SECRET:
+        raise ValueError("SESSION_SECRET environment variable is required")
     return hmac.new(
         SESSION_SECRET.encode("utf-8"),
         password.encode("utf-8"),
@@ -49,7 +51,7 @@ def get_session_token(password: str) -> str:
 
 def verify_session(request: Request) -> bool:
     token = request.cookies.get("session_token")
-    if not token:
+    if not token or not DASHBOARD_PASSWORD:
         return False
     expected = get_session_token(DASHBOARD_PASSWORD)
     return hmac.compare_digest(token, expected)
@@ -65,6 +67,13 @@ def add_log(action: str, details: str, status: str = "info"):
     })
     if len(webhook_logs) > MAX_LOGS:
         webhook_logs.pop()
+
+
+def is_secure_request(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    return forwarded_proto == "https"
 
 
 async def place_bybit_order(
@@ -89,14 +98,8 @@ async def place_bybit_order(
         "timeInForce": "GTC"
     }
 
-    params_for_sign = {
-        "api_key": BYBIT_API_KEY,
-        "timestamp": timestamp,
-        "recv_window": recv_window,
-        **order_params
-    }
-
-    signature = generate_signature(params_for_sign, BYBIT_API_SECRET)
+    payload_json = json.dumps(order_params, separators=(',', ':'))
+    signature = generate_bybit_signature(timestamp, BYBIT_API_KEY, recv_window, payload_json, BYBIT_API_SECRET)
 
     headers = {
         "X-BAPI-API-KEY": BYBIT_API_KEY,
@@ -111,7 +114,7 @@ async def place_bybit_order(
             response = await client.post(
                 f"{BYBIT_BASE_URL}/v5/order/create",
                 headers=headers,
-                json=order_params,
+                content=payload_json,
                 timeout=10.0
             )
             return response.json()
@@ -126,14 +129,8 @@ async def get_wallet_balance(account_type: str = "UNIFIED") -> dict:
     timestamp = str(int(time.time() * 1000))
     recv_window = "5000"
 
-    params = {
-        "api_key": BYBIT_API_KEY,
-        "timestamp": timestamp,
-        "recv_window": recv_window,
-        "accountType": account_type
-    }
-
-    signature = generate_signature(params, BYBIT_API_SECRET)
+    query_string = f"accountType={account_type}"
+    signature = generate_bybit_signature(timestamp, BYBIT_API_KEY, recv_window, query_string, BYBIT_API_SECRET)
 
     headers = {
         "X-BAPI-API-KEY": BYBIT_API_KEY,
@@ -145,9 +142,8 @@ async def get_wallet_balance(account_type: str = "UNIFIED") -> dict:
     async with httpx.AsyncClient() as client:
         try:
             response = await client.get(
-                f"{BYBIT_BASE_URL}/v5/account/wallet-balance",
+                f"{BYBIT_BASE_URL}/v5/account/wallet-balance?{query_string}",
                 headers=headers,
-                params={"accountType": account_type},
                 timeout=10.0
             )
             return response.json()
@@ -162,16 +158,12 @@ async def get_positions(category: str = "linear", symbol: Optional[str] = None) 
     timestamp = str(int(time.time() * 1000))
     recv_window = "5000"
 
-    params = {
-        "api_key": BYBIT_API_KEY,
-        "timestamp": timestamp,
-        "recv_window": recv_window,
-        "category": category
-    }
+    query_params = {"category": category}
     if symbol:
-        params["symbol"] = symbol
+        query_params["symbol"] = symbol
 
-    signature = generate_signature(params, BYBIT_API_SECRET)
+    query_string = "&".join([f"{k}={v}" for k, v in sorted(query_params.items())])
+    signature = generate_bybit_signature(timestamp, BYBIT_API_KEY, recv_window, query_string, BYBIT_API_SECRET)
 
     headers = {
         "X-BAPI-API-KEY": BYBIT_API_KEY,
@@ -180,16 +172,11 @@ async def get_positions(category: str = "linear", symbol: Optional[str] = None) 
         "X-BAPI-SIGN": signature
     }
 
-    query_params = {"category": category}
-    if symbol:
-        query_params["symbol"] = symbol
-
     async with httpx.AsyncClient() as client:
         try:
             response = await client.get(
-                f"{BYBIT_BASE_URL}/v5/position/list",
+                f"{BYBIT_BASE_URL}/v5/position/list?{query_string}",
                 headers=headers,
-                params=query_params,
                 timeout=10.0
             )
             return response.json()
@@ -201,22 +188,31 @@ async def get_positions(category: str = "linear", symbol: Optional[str] = None) 
 async def root(request: Request):
     if verify_session(request):
         return RedirectResponse(url="/dashboard", status_code=302)
+    
+    missing_config = not DASHBOARD_PASSWORD
     return templates.TemplateResponse("login.html", {
         "request": request,
-        "error": None
+        "error": "Dashboard password not configured. Set DASHBOARD_PASSWORD in secrets." if missing_config else None
     })
 
 
 @app.post("/login")
 async def login(request: Request, password: str = Form(...)):
+    if not DASHBOARD_PASSWORD:
+        return templates.TemplateResponse("login.html", {
+            "request": request,
+            "error": "Dashboard password not configured"
+        })
+    
     if hmac.compare_digest(password, DASHBOARD_PASSWORD):
         response = RedirectResponse(url="/dashboard", status_code=302)
         token = get_session_token(DASHBOARD_PASSWORD)
+        use_secure = is_secure_request(request)
         response.set_cookie(
             key="session_token",
             value=token,
             httponly=True,
-            secure=True,
+            secure=use_secure,
             samesite="lax",
             max_age=86400
         )
