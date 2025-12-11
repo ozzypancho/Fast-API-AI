@@ -27,7 +27,6 @@ BYBIT_API_KEY = os.getenv("BYBIT_API_KEY", "")
 BYBIT_API_SECRET = os.getenv("BYBIT_API_SECRET", "")
 WEBHOOK_PASSWORD = os.getenv("WEBHOOK_PASSWORD", "")
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
-DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "")
 TOTP_SECRET = os.getenv("TOTP_SECRET", "")
 
 BYBIT_BASE_URL = "https://api.bybit.com"
@@ -35,6 +34,31 @@ BYBIT_BASE_URL = "https://api.bybit.com"
 webhook_logs = []
 MAX_LOGS = 50
 totp_setup_secret = None
+PASSWORD_FILE = ".dashboard_password"
+
+
+def load_dashboard_password() -> str:
+    env_password = os.getenv("DASHBOARD_PASSWORD", "")
+    if os.path.exists(PASSWORD_FILE):
+        try:
+            with open(PASSWORD_FILE, "r") as f:
+                saved_password = f.read().strip()
+                if saved_password:
+                    return saved_password
+        except Exception:
+            pass
+    return env_password
+
+
+def save_dashboard_password(password: str) -> None:
+    try:
+        with open(PASSWORD_FILE, "w") as f:
+            f.write(password)
+    except Exception:
+        pass
+
+
+DASHBOARD_PASSWORD = load_dashboard_password()
 
 
 def generate_bybit_signature(timestamp: str, api_key: str, recv_window: str, payload: str, secret: str) -> str:
@@ -369,6 +393,7 @@ async def change_password(request: Request):
         return JSONResponse({"status": "error", "message": "Current password is incorrect"}, status_code=400)
     
     DASHBOARD_PASSWORD = new_password
+    save_dashboard_password(new_password)
     add_log("Settings", "Dashboard password changed", "success")
     
     response = JSONResponse({"status": "success", "message": "Password changed successfully"})

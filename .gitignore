@@ -28,3 +28,4 @@ ENV/
 .cache/
 .uv/
 uv.lock
+.dashboard_password
