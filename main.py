@@ -148,8 +148,10 @@ async def place_bybit_order(
                 content=payload_json,
                 timeout=10.0
             )
+            if response.status_code != 200:
+                return {"error": f"API error: {response.status_code}"}
             return response.json()
-        except httpx.RequestError as e:
+        except (httpx.RequestError, json.JSONDecodeError) as e:
             return {"error": f"Request failed: {str(e)}"}
 
 
