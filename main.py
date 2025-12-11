@@ -117,6 +117,14 @@ async def place_bybit_order(
     if not BYBIT_API_KEY or not BYBIT_API_SECRET:
         return {"error": "Bybit API credentials not configured"}
 
+    # Check current outbound IP
+    try:
+        ip_response = await httpx.AsyncClient().get("https://api.ipify.org", timeout=3.0)
+        current_ip = ip_response.text.strip()
+        print(f"DEBUG: Current outbound IP for Bybit request: {current_ip}")
+    except:
+        print("DEBUG: Could not determine outbound IP")
+
     timestamp = str(int(time.time() * 1000))
     recv_window = "5000"
 
@@ -131,6 +139,10 @@ async def place_bybit_order(
 
     payload_json = json.dumps(order_params, separators=(',', ':'))
     signature = generate_bybit_signature(timestamp, BYBIT_API_KEY, recv_window, payload_json, BYBIT_API_SECRET)
+    
+    print(f"DEBUG: Bybit order request - Symbol: {symbol}, Side: {side}, Qty: {qty}")
+    print(f"DEBUG: API Key (first 5 chars): {BYBIT_API_KEY[:5] if BYBIT_API_KEY else 'NOT SET'}")
+    print(f"DEBUG: Signature generated: {signature[:10]}...")
 
     headers = {
         "X-BAPI-API-KEY": BYBIT_API_KEY,
