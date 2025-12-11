@@ -315,6 +315,46 @@ async def api_logs(request: Request):
     return JSONResponse({"logs": webhook_logs[:20]})
 
 
+@app.post("/api/change-password")
+async def change_password(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return JSONResponse({"status": "error", "message": "Invalid JSON"}, status_code=400)
+    
+    current_password = body.get("current_password", "")
+    new_password = body.get("new_password", "")
+    
+    if not current_password or not new_password:
+        return JSONResponse({"status": "error", "message": "Both current and new password required"}, status_code=400)
+    
+    if len(new_password) < 6:
+        return JSONResponse({"status": "error", "message": "New password must be at least 6 characters"}, status_code=400)
+    
+    global DASHBOARD_PASSWORD
+    if not hmac.compare_digest(current_password, DASHBOARD_PASSWORD):
+        return JSONResponse({"status": "error", "message": "Current password is incorrect"}, status_code=400)
+    
+    DASHBOARD_PASSWORD = new_password
+    add_log("Settings", "Dashboard password changed", "success")
+    
+    response = JSONResponse({"status": "success", "message": "Password changed successfully"})
+    token = get_session_token(new_password)
+    use_secure = is_secure_request(request)
+    response.set_cookie(
+        key="session_token",
+        value=token,
+        httponly=True,
+        secure=use_secure,
+        samesite="lax",
+        max_age=86400
+    )
+    return response
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "timestamp": datetime.now().isoformat()}
