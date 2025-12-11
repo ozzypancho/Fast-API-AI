@@ -149,14 +149,16 @@ async def place_bybit_order(
                 timeout=10.0
             )
             if response.status_code != 200:
-                error_msg = f"API error: {response.status_code}"
+                error_msg = f"Bybit API error {response.status_code}"
                 try:
                     error_data = response.json()
                     if "retMsg" in error_data:
                         error_msg = error_data.get("retMsg", error_msg)
+                    elif "message" in error_data:
+                        error_msg = error_data.get("message", error_msg)
                 except:
-                    pass
-                return {"error": error_msg, "details": response.text[:200]}
+                    error_msg = f"Bybit API error {response.status_code}: {response.text[:100]}"
+                return {"error": error_msg}
             return response.json()
         except (httpx.RequestError, json.JSONDecodeError) as e:
             return {"error": f"Request failed: {str(e)}"}
