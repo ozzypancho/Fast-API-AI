@@ -157,7 +157,13 @@ async def place_bybit_order(
                     elif "message" in error_data:
                         error_msg = error_data.get("message", error_msg)
                 except:
-                    error_msg = f"Bybit API error {response.status_code}: {response.text[:100]}"
+                    # Log full response for debugging
+                    resp_text = response.text[:300]
+                    print(f"DEBUG: Non-JSON response from Bybit: {resp_text}")
+                    if "<!DOCTYPE" in resp_text or "html" in resp_text.lower():
+                        error_msg = f"Bybit returned HTML error {response.status_code} - likely IP restriction or authentication issue at gateway"
+                    else:
+                        error_msg = f"Bybit API error {response.status_code}: {resp_text}"
                 return {"error": error_msg}
             return response.json()
         except (httpx.RequestError, json.JSONDecodeError) as e:
