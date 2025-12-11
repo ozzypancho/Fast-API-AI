@@ -34,6 +34,21 @@
             {% endif %}
 
             <form action="/login" method="post" class="login-form">
+                {% if show_2fa %}
+                <input type="hidden" name="password" value="{{ password }}">
+                <div class="form-group">
+                    <label for="totp_code">Two-Factor Authentication Code</label>
+                    <div class="input-wrapper">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                            <circle cx="12" cy="16" r="1"/>
+                        </svg>
+                        <input type="text" id="totp_code" name="totp_code" placeholder="Enter 6-digit code" required autofocus autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+                    </div>
+                    <p class="form-hint">Enter the code from your authenticator app</p>
+                </div>
+                {% else %}
                 <div class="form-group">
                     <label for="password">Dashboard Password</label>
                     <div class="input-wrapper">
@@ -44,8 +59,9 @@
                         <input type="password" id="password" name="password" placeholder="Enter your password" required autofocus autocomplete="current-password">
                     </div>
                 </div>
+                {% endif %}
                 <button type="submit" class="btn btn-primary">
-                    <span>Access Dashboard</span>
+                    <span>{% if show_2fa %}Verify Code{% else %}Access Dashboard{% endif %}</span>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M5 12h14"/>
                         <path d="M12 5l7 7-7 7"/>

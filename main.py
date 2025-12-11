@@ -3,6 +3,8 @@ import time
 import hmac
 import hashlib
 import json
+import base64
+import io
 from datetime import datetime
 from typing import Optional
 
@@ -12,6 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 import httpx
+import pyotp
+import qrcode
+from qrcode.main import QRCode
 
 app = FastAPI(title="Bybit Trading Bot")
 
@@ -23,11 +28,13 @@ BYBIT_API_SECRET = os.getenv("BYBIT_API_SECRET", "")
 WEBHOOK_PASSWORD = os.getenv("WEBHOOK_PASSWORD", "")
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD", "")
+TOTP_SECRET = os.getenv("TOTP_SECRET", "")
 
 BYBIT_BASE_URL = "https://api.bybit.com"
 
 webhook_logs = []
 MAX_LOGS = 50
+totp_setup_secret = None
 
 
 def generate_bybit_signature(timestamp: str, api_key: str, recv_window: str, payload: str, secret: str) -> str:
@@ -192,37 +199,60 @@ async def root(request: Request):
     missing_config = not DASHBOARD_PASSWORD
     return templates.TemplateResponse("login.html", {
         "request": request,
-        "error": "Dashboard password not configured. Set DASHBOARD_PASSWORD in secrets." if missing_config else None
+        "error": "Dashboard password not configured. Set DASHBOARD_PASSWORD in secrets." if missing_config else None,
+        "show_2fa": False
     })
 
 
 @app.post("/login")
-async def login(request: Request, password: str = Form(...)):
+async def login(request: Request, password: str = Form(...), totp_code: str = Form(None)):
     if not DASHBOARD_PASSWORD:
         return templates.TemplateResponse("login.html", {
             "request": request,
-            "error": "Dashboard password not configured"
+            "error": "Dashboard password not configured",
+            "show_2fa": False
         })
     
-    if hmac.compare_digest(password, DASHBOARD_PASSWORD):
-        response = RedirectResponse(url="/dashboard", status_code=302)
-        token = get_session_token(DASHBOARD_PASSWORD)
-        use_secure = is_secure_request(request)
-        response.set_cookie(
-            key="session_token",
-            value=token,
-            httponly=True,
-            secure=use_secure,
-            samesite="lax",
-            max_age=86400
-        )
-        add_log("Login", "Successful dashboard login", "success")
-        return response
-    add_log("Login", "Failed login attempt", "error")
-    return templates.TemplateResponse("login.html", {
-        "request": request,
-        "error": "Invalid password"
-    })
+    if not hmac.compare_digest(password, DASHBOARD_PASSWORD):
+        add_log("Login", "Failed login attempt", "error")
+        return templates.TemplateResponse("login.html", {
+            "request": request,
+            "error": "Invalid password",
+            "show_2fa": False
+        })
+    
+    if TOTP_SECRET:
+        if not totp_code:
+            return templates.TemplateResponse("login.html", {
+                "request": request,
+                "error": None,
+                "show_2fa": True,
+                "password": password
+            })
+        
+        totp = pyotp.TOTP(TOTP_SECRET)
+        if not totp.verify(totp_code, valid_window=1):
+            add_log("Login", "Invalid 2FA code", "error")
+            return templates.TemplateResponse("login.html", {
+                "request": request,
+                "error": "Invalid 2FA code",
+                "show_2fa": True,
+                "password": password
+            })
+    
+    response = RedirectResponse(url="/dashboard", status_code=302)
+    token = get_session_token(DASHBOARD_PASSWORD)
+    use_secure = is_secure_request(request)
+    response.set_cookie(
+        key="session_token",
+        value=token,
+        httponly=True,
+        secure=use_secure,
+        samesite="lax",
+        max_age=86400
+    )
+    add_log("Login", "Successful dashboard login", "success")
+    return response
 
 
 @app.get("/logout")
@@ -353,6 +383,91 @@ async def change_password(request: Request):
         max_age=86400
     )
     return response
+
+
+@app.get("/api/2fa/status")
+async def get_2fa_status(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return JSONResponse({"enabled": bool(TOTP_SECRET)})
+
+
+@app.post("/api/2fa/setup")
+async def setup_2fa(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    
+    global totp_setup_secret
+    totp_setup_secret = pyotp.random_base32()
+    totp = pyotp.TOTP(totp_setup_secret)
+    provisioning_uri = totp.provisioning_uri(name="Dashboard", issuer_name="Bybit Trading Bot")
+    
+    qr = QRCode(version=1, box_size=10, border=5)
+    qr.add_data(provisioning_uri)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+    
+    buffer = io.BytesIO()
+    img.save(buffer, format="PNG")
+    buffer.seek(0)
+    qr_base64 = base64.b64encode(buffer.getvalue()).decode()
+    
+    return JSONResponse({
+        "status": "success",
+        "secret": totp_setup_secret,
+        "qr_code": f"data:image/png;base64,{qr_base64}"
+    })
+
+
+@app.post("/api/2fa/verify-setup")
+async def verify_2fa_setup(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    
+    global TOTP_SECRET, totp_setup_secret
+    
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return JSONResponse({"status": "error", "message": "Invalid JSON"}, status_code=400)
+    
+    code = body.get("code", "")
+    
+    if not totp_setup_secret:
+        return JSONResponse({"status": "error", "message": "No 2FA setup in progress"}, status_code=400)
+    
+    totp = pyotp.TOTP(totp_setup_secret)
+    if totp.verify(code, valid_window=1):
+        TOTP_SECRET = totp_setup_secret
+        totp_setup_secret = None
+        add_log("Settings", "2FA enabled successfully", "success")
+        return JSONResponse({
+            "status": "success",
+            "message": "2FA enabled! Add TOTP_SECRET to your secrets to persist: " + TOTP_SECRET
+        })
+    else:
+        return JSONResponse({"status": "error", "message": "Invalid code"}, status_code=400)
+
+
+@app.post("/api/2fa/disable")
+async def disable_2fa(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return JSONResponse({"status": "error", "message": "Invalid JSON"}, status_code=400)
+    
+    password = body.get("password", "")
+    
+    global TOTP_SECRET
+    if not hmac.compare_digest(password, DASHBOARD_PASSWORD):
+        return JSONResponse({"status": "error", "message": "Invalid password"}, status_code=400)
+    
+    TOTP_SECRET = ""
+    add_log("Settings", "2FA disabled", "info")
+    return JSONResponse({"status": "success", "message": "2FA disabled. Remove TOTP_SECRET from secrets to persist."})
 
 
 @app.get("/health")

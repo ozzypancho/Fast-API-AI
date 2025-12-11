@@ -359,6 +359,7 @@
             document.getElementById('confirm-password').value = '';
             document.getElementById('password-error').style.display = 'none';
             document.getElementById('password-success').style.display = 'none';
+            load2FAStatus();
         }
 
         function closeSettings() {
@@ -419,9 +420,133 @@
             }
         }
 
-        document.getElementById('settings-modal').addEventListener('click', function(e) {
-            if (e.target === this) closeSettings();
+        document.addEventListener('DOMContentLoaded', function() {
+            document.getElementById('settings-modal').addEventListener('click', function(e) {
+                if (e.target === this) closeSettings();
+            });
         });
+
+        async function load2FAStatus() {
+            try {
+                const response = await fetch('/api/2fa/status');
+                const data = await response.json();
+                const statusEl = document.getElementById('2fa-status');
+                const setupEl = document.getElementById('2fa-setup');
+                const disableEl = document.getElementById('2fa-disable');
+                
+                if (data.enabled) {
+                    statusEl.innerHTML = '<div class="two-fa-status enabled"><span class="status-dot enabled"></span><span>2FA is enabled</span></div>';
+                    setupEl.style.display = 'none';
+                    disableEl.style.display = 'block';
+                } else {
+                    statusEl.innerHTML = '<div class="two-fa-status disabled"><span class="status-dot disabled"></span><span>2FA is not enabled</span></div>';
+                    setupEl.style.display = 'block';
+                    disableEl.style.display = 'none';
+                }
+            } catch (e) {
+                console.error('Failed to load 2FA status:', e);
+            }
+        }
+
+        async function start2FASetup() {
+            const setupBtn = document.getElementById('setup-2fa-btn');
+            const qrSection = document.getElementById('2fa-qr-section');
+            
+            setupBtn.disabled = true;
+            setupBtn.textContent = 'Loading...';
+            
+            try {
+                const response = await fetch('/api/2fa/setup', { method: 'POST' });
+                const data = await response.json();
+                
+                if (data.status === 'success') {
+                    document.getElementById('2fa-qr-code').src = data.qr_code;
+                    document.getElementById('2fa-secret-key').textContent = data.secret;
+                    qrSection.style.display = 'block';
+                    setupBtn.style.display = 'none';
+                }
+            } catch (e) {
+                alert('Failed to start 2FA setup');
+            }
+            
+            setupBtn.disabled = false;
+            setupBtn.textContent = 'Enable 2FA';
+        }
+
+        async function verify2FASetup() {
+            const code = document.getElementById('2fa-verify-code').value;
+            const errorEl = document.getElementById('2fa-error');
+            const successEl = document.getElementById('2fa-success');
+            
+            errorEl.style.display = 'none';
+            successEl.style.display = 'none';
+            
+            if (!code || code.length !== 6) {
+                errorEl.textContent = 'Please enter a 6-digit code';
+                errorEl.style.display = 'block';
+                return;
+            }
+            
+            try {
+                const response = await fetch('/api/2fa/verify-setup', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code: code })
+                });
+                
+                const data = await response.json();
+                
+                if (data.status === 'success') {
+                    successEl.textContent = '2FA enabled successfully!';
+                    successEl.style.display = 'block';
+                    setTimeout(() => {
+                        load2FAStatus();
+                        document.getElementById('2fa-qr-section').style.display = 'none';
+                        document.getElementById('setup-2fa-btn').style.display = 'block';
+                    }, 1500);
+                } else {
+                    errorEl.textContent = data.message || 'Invalid code';
+                    errorEl.style.display = 'block';
+                }
+            } catch (e) {
+                errorEl.textContent = 'An error occurred';
+                errorEl.style.display = 'block';
+            }
+        }
+
+        async function disable2FA() {
+            const password = document.getElementById('disable-2fa-password').value;
+            const errorEl = document.getElementById('2fa-disable-error');
+            
+            errorEl.style.display = 'none';
+            
+            if (!password) {
+                errorEl.textContent = 'Please enter your password';
+                errorEl.style.display = 'block';
+                return;
+            }
+            
+            try {
+                const response = await fetch('/api/2fa/disable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: password })
+                });
+                
+                const data = await response.json();
+                
+                if (data.status === 'success') {
+                    document.getElementById('disable-2fa-password').value = '';
+                    load2FAStatus();
+                } else {
+                    errorEl.textContent = data.message || 'Failed to disable 2FA';
+                    errorEl.style.display = 'block';
+                }
+            } catch (e) {
+                errorEl.textContent = 'An error occurred';
+                errorEl.style.display = 'block';
+            }
+        }
     </script>
 
     <div id="settings-modal" class="modal">
@@ -447,6 +572,42 @@
                     <input type="password" id="confirm-password" placeholder="Confirm new password" autocomplete="new-password">
                 </div>
                 <button class="btn btn-primary" onclick="changePassword()">Change Password</button>
+
+                <div class="two-fa-section">
+                    <h3>Two-Factor Authentication</h3>
+                    <div id="2fa-status"></div>
+                    
+                    <div id="2fa-setup">
+                        <button id="setup-2fa-btn" class="btn btn-outline" onclick="start2FASetup()">Enable 2FA</button>
+                        
+                        <div id="2fa-qr-section" style="display: none;">
+                            <p class="form-hint">Scan this QR code with your authenticator app (Google Authenticator, Authy, etc.)</p>
+                            <div class="qr-container">
+                                <img id="2fa-qr-code" alt="QR Code">
+                            </div>
+                            <p class="form-hint">Or enter this secret manually:</p>
+                            <div class="secret-key" id="2fa-secret-key"></div>
+                            
+                            <div id="2fa-error" class="alert alert-error" style="display: none;"></div>
+                            <div id="2fa-success" class="alert alert-success" style="display: none;"></div>
+                            
+                            <div class="form-group">
+                                <label for="2fa-verify-code">Verification Code</label>
+                                <input type="text" id="2fa-verify-code" placeholder="Enter 6-digit code" maxlength="6" pattern="[0-9]{6}">
+                            </div>
+                            <button class="btn btn-primary" onclick="verify2FASetup()">Verify and Enable</button>
+                        </div>
+                    </div>
+                    
+                    <div id="2fa-disable" style="display: none;">
+                        <div id="2fa-disable-error" class="alert alert-error" style="display: none;"></div>
+                        <div class="form-group">
+                            <label for="disable-2fa-password">Enter password to disable 2FA</label>
+                            <input type="password" id="disable-2fa-password" placeholder="Enter your password">
+                        </div>
+                        <button class="btn btn-outline" onclick="disable2FA()">Disable 2FA</button>
+                    </div>
+                </div>
             </div>
         </div>
     </div>

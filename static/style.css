@@ -685,3 +685,75 @@ body {
     border: 1px solid rgba(34, 197, 94, 0.3);
     color: var(--success);
 }
+
+.form-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 8px;
+}
+
+.two-fa-section {
+    margin-top: 24px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+}
+
+.two-fa-section h3 {
+    margin-bottom: 16px;
+}
+
+.qr-container {
+    text-align: center;
+    padding: 20px;
+    background: white;
+    border-radius: 8px;
+    margin: 16px 0;
+}
+
+.qr-container img {
+    max-width: 200px;
+}
+
+.secret-key {
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 14px;
+    background: var(--bg-dark);
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin: 12px 0;
+    word-break: break-all;
+    text-align: center;
+    color: var(--secondary);
+}
+
+.two-fa-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--bg-dark);
+    border-radius: 8px;
+    margin-bottom: 16px;
+}
+
+.two-fa-status.enabled {
+    border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.two-fa-status.disabled {
+    border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
+.status-dot.enabled {
+    background: var(--success);
+}
+
+.status-dot.disabled {
+    background: var(--warning);
+}
