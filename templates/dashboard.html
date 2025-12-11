@@ -106,29 +106,35 @@
                             <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
                             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
                         </svg>
-                        Webhook Endpoint
+                        Send Test Signal
                     </h2>
                 </div>
                 <div class="card-body">
-                    <div class="webhook-url">
-                        <code id="webhook-url">Loading...</code>
-                        <button class="btn btn-icon" onclick="copyWebhook()" title="Copy URL">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                            </svg>
-                        </button>
+                    <div id="signal-error" class="alert alert-error" style="display: none;"></div>
+                    <div id="signal-success" class="alert alert-success" style="display: none;"></div>
+                    <div class="form-group">
+                        <label for="signal-symbol">Symbol</label>
+                        <input type="text" id="signal-symbol" value="BTCUSDT" placeholder="e.g., BTCUSDT">
                     </div>
-                    <div class="webhook-example">
-                        <h4>Example Payload</h4>
-                        <pre>{
-  "password": "your_webhook_password",
-  "symbol": "BTCUSDT",
-  "side": "buy",
-  "qty": "0.001",
-  "order_type": "Market"
-}</pre>
+                    <div class="form-group">
+                        <label for="signal-side">Side</label>
+                        <select id="signal-side">
+                            <option value="buy">Buy</option>
+                            <option value="sell">Sell</option>
+                        </select>
                     </div>
+                    <div class="form-group">
+                        <label for="signal-qty">Quantity</label>
+                        <input type="text" id="signal-qty" value="0.001" placeholder="e.g., 0.001">
+                    </div>
+                    <div class="form-group">
+                        <label for="signal-order-type">Order Type</label>
+                        <select id="signal-order-type">
+                            <option value="Market">Market</option>
+                            <option value="Limit">Limit</option>
+                        </select>
+                    </div>
+                    <button class="btn btn-primary" onclick="sendTestSignal()">Send Signal</button>
                 </div>
             </section>
 
@@ -216,21 +222,9 @@
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-            const protocol = window.location.protocol;
-            const host = window.location.host;
-            const webhookUrl = `${protocol}//${host}/tv-webhook`;
-            document.getElementById('webhook-url').textContent = webhookUrl;
-
             fetchBalance();
             fetchPositions();
         });
-
-        function copyWebhook() {
-            const url = document.getElementById('webhook-url').textContent;
-            navigator.clipboard.writeText(url).then(() => {
-                alert('Webhook URL copied to clipboard!');
-            });
-        }
 
         async function fetchBalance() {
             try {
@@ -416,6 +410,54 @@
                 }
             } catch (e) {
                 errorEl.textContent = 'An error occurred. Please try again.';
+                errorEl.style.display = 'block';
+            }
+        }
+
+        async function sendTestSignal() {
+            const symbol = document.getElementById('signal-symbol').value;
+            const side = document.getElementById('signal-side').value;
+            const qty = document.getElementById('signal-qty').value;
+            const orderType = document.getElementById('signal-order-type').value;
+            const errorEl = document.getElementById('signal-error');
+            const successEl = document.getElementById('signal-success');
+            
+            errorEl.style.display = 'none';
+            successEl.style.display = 'none';
+            
+            if (!symbol || !qty) {
+                errorEl.textContent = 'Please fill in all fields';
+                errorEl.style.display = 'block';
+                return;
+            }
+            
+            try {
+                const response = await fetch('/api/send-signal', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        symbol: symbol,
+                        side: side,
+                        qty: qty,
+                        order_type: orderType
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.status === 'success') {
+                    successEl.textContent = data.message;
+                    successEl.style.display = 'block';
+                    setTimeout(() => {
+                        fetchLogs();
+                        fetchPositions();
+                    }, 500);
+                } else {
+                    errorEl.textContent = data.message || 'Failed to send signal';
+                    errorEl.style.display = 'block';
+                }
+            } catch (e) {
+                errorEl.textContent = 'An error occurred';
                 errorEl.style.display = 'block';
             }
         }

@@ -350,6 +350,46 @@ async def tradingview_webhook(request: Request):
         return JSONResponse({"status": "error", "message": msg})
 
 
+@app.post("/api/send-signal")
+async def send_test_signal(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return JSONResponse({"status": "error", "message": "Invalid JSON"}, status_code=400)
+    
+    symbol = body.get("symbol", "BTCUSDT")
+    side = body.get("side", "").lower()
+    qty = body.get("qty", "0.001")
+    order_type = body.get("order_type", "Market")
+    
+    if side not in ["buy", "sell"]:
+        return JSONResponse({"status": "error", "message": "Invalid side (must be buy or sell)"}, status_code=400)
+    
+    result = await place_bybit_order(
+        symbol=symbol,
+        side=side.capitalize(),
+        qty=str(qty),
+        order_type=order_type
+    )
+    
+    if "error" in result:
+        add_log("Test Signal", f"Failed: {result['error']}", "error")
+        return JSONResponse({"status": "error", "message": result["error"]})
+    
+    ret_code = result.get("retCode", -1)
+    if ret_code == 0:
+        order_id = result.get("result", {}).get("orderId", "unknown")
+        add_log("Test Signal", f"Success: {side.upper()} {qty} {symbol} (ID: {order_id})", "success")
+        return JSONResponse({"status": "success", "message": f"Signal sent: {side.upper()} {qty} {symbol}"})
+    else:
+        msg = result.get("retMsg", "Unknown error")
+        add_log("Test Signal", f"Bybit error: {msg}", "error")
+        return JSONResponse({"status": "error", "message": msg})
+
+
 @app.get("/api/balance")
 async def api_balance(request: Request):
     if not verify_session(request):
