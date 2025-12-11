@@ -177,8 +177,10 @@ async def get_wallet_balance(account_type: str = "UNIFIED") -> dict:
                 headers=headers,
                 timeout=10.0
             )
+            if response.status_code != 200:
+                return {"error": f"API error: {response.status_code}"}
             return response.json()
-        except httpx.RequestError as e:
+        except (httpx.RequestError, json.JSONDecodeError) as e:
             return {"error": f"Request failed: {str(e)}"}
 
 
@@ -210,8 +212,10 @@ async def get_positions(category: str = "linear", symbol: Optional[str] = None) 
                 headers=headers,
                 timeout=10.0
             )
+            if response.status_code != 200:
+                return {"error": f"API error: {response.status_code}"}
             return response.json()
-        except httpx.RequestError as e:
+        except (httpx.RequestError, json.JSONDecodeError) as e:
             return {"error": f"Request failed: {str(e)}"}
 
 
