@@ -272,16 +272,18 @@
                 document.getElementById('bot-status').textContent =
                     s.halted_today ? 'Halted (loss limit)' : (s.running ? 'Running' : 'Stopped');
                 const sig = s.last_signal;
-                const label = {1: 'LONG', '-1': 'SHORT', 0: 'FLAT'};
-                document.getElementById('last-signal').textContent = sig ? label[sig.target] : '--';
+                document.getElementById('last-signal').textContent = sig ? sig.signal.toUpperCase() : '--';
                 const rows = [
                     ['Mode', s.mode.toUpperCase()],
                     ['Strategy', s.strategy + ' · ' + s.timeframe],
                     ['Signal data', s.data_symbol],
-                    ['Trades', s.trade_symbol + ' · ' + s.contracts + ' contract(s)'],
+                    ['Trades', s.trade_symbol],
+                    ['Size', s.sizing],
+                    ['Entries in position', s.entries + ' of 6'],
                     ['Shorts', s.allow_shorts ? 'Allowed' : 'Off'],
                     ['Daily loss limit', usd(s.max_daily_loss)],
-                    ['Last candle', sig ? sig.candle + ' · close ' + usd(sig.close) : 'waiting for first candle'],
+                    ['Last candle', sig ? sig.candle + ' · close ' + usd(sig.close) + (sig.volume_spike ? ' · volume spike' : '') : 'waiting for first candle'],
+                    ['EMA 50', sig ? usd(sig.ema) : '--'],
                 ];
                 if (s.last_error) rows.push(['Last error', s.last_error]);
                 document.querySelector('#bot-details tbody').innerHTML =
@@ -319,11 +321,11 @@
                     return;
                 }
                 container.innerHTML = `<table class="positions-table"><thead><tr>
-                    <th>Symbol</th><th>Side</th><th>Contracts</th><th>Entry</th><th>Stop</th><th>Unrealized PnL</th></tr></thead><tbody>` +
+                    <th>Symbol</th><th>Side</th><th>Contracts</th><th>Avg entry</th><th>Stop</th><th>Take-profit</th><th>Unrealized PnL</th></tr></thead><tbody>` +
                     data.positions.map(p => `<tr><td><strong>${esc(p.symbol)}</strong></td>
                         <td class="${p.side === 'Long' ? 'text-green' : 'text-red'}">${esc(p.side)}</td>
-                        <td>${esc(p.contracts)} (${esc(p.btc.toFixed(2))} BTC)</td>
-                        <td>${usd(p.entry)}</td><td>${p.stop ? usd(p.stop) : 'on exchange'}</td>
+                        <td>${esc(+p.contracts.toFixed(4))} (${esc(p.btc.toFixed(4))} BTC)</td>
+                        <td>${usd(p.entry)}</td><td>${usd(p.stop)}</td><td>${usd(p.tp)}</td>
                         <td class="${p.upnl >= 0 ? 'text-green' : 'text-red'}">${usd(p.upnl)}</td></tr>`).join('') +
                     '</tbody></table>';
             } catch (e) {
@@ -367,8 +369,9 @@
                 const rows = [
                     ['Period', `${r.from} → ${r.to} (${r.candles} candles)`],
                     ['Net PnL', `${usd(r.net_pnl)} (${r.return_pct}%)`],
-                    ['Buy & hold (same size)', usd(r.buy_hold_pnl)],
-                    ['Trades', `${r.trades} (${r.stopped_out} stopped out)`],
+                    ['Trades', `${r.trades} closed (${r.entries_incl_adds} entries incl. DCA adds)`],
+                    ['Exits by reason', Object.entries(r.exits).map(([k, v]) => `${k}: ${v}`).join(' · ')],
+                    ['BTC price change', r.btc_change_pct + '%'],
                     ['Win rate', r.win_rate_pct + '%'],
                     ['Profit factor', r.profit_factor ?? '--'],
                     ['Average trade', usd(r.avg_trade)],

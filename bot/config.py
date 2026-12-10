@@ -16,11 +16,17 @@ class Settings:
     # What gets traded: Coinbase US perpetual-style BTC future (1 contract = 0.01 BTC).
     trade_symbol: str = os.getenv("TRADE_SYMBOL", "BTC/USD:USD")
     timeframe: str = os.getenv("TIMEFRAME", "1h")
-    strategy: str = os.getenv("STRATEGY", "ema_trend")
+    strategy: str = os.getenv("STRATEGY", "vol_reaction")
 
-    # Position size in contracts, and a hard cap the bot will never exceed.
+    # Size of EACH entry (the strategy can add up to 6 times):
+    #   "contracts":  fixed CONTRACTS per entry
+    #   "pct_equity": PCT_EQUITY % of equity x LEVERAGE per entry (like the Pine script)
+    sizing: str = os.getenv("SIZING", "contracts")
     contracts: int = int(os.getenv("CONTRACTS", "1"))
-    max_contracts: int = int(os.getenv("MAX_CONTRACTS", "2"))
+    pct_equity: float = float(os.getenv("PCT_EQUITY", "2"))
+    leverage: float = float(os.getenv("LEVERAGE", "1"))
+    # Hard cap on the whole position, across all adds.
+    max_contracts: float = float(os.getenv("MAX_CONTRACTS", "6"))
     allow_shorts: bool = _bool("ALLOW_SHORTS", True)
 
     # Stop the bot for the day if realized+unrealized loss since UTC midnight exceeds this (USD).

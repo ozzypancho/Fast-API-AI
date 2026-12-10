@@ -1,15 +1,19 @@
 """Trading strategies.
 
 A strategy takes a DataFrame of CLOSED candles (columns: ts, open, high, low,
-close, volume) and adds two columns:
+close, volume) and adds boolean signal columns computed from candles only:
 
-    target: desired position after this candle closes: 1 long, -1 short, 0 flat
-    stop:   protective stop price to use if a new position is opened on this candle
+    long_cond, short_cond              entry signals (also adds/DCA when already in)
+    mom_exit_long, mom_exit_short      momentum-fade exit conditions
+    climax_exit_long, climax_exit_short  climax-reversal exit conditions
 
-The same compute() is used by the live engine (it reads the last row) and the
-backtester (it reads every row), so backtest and live trading make identical
-decisions. Only use past data (rolling/ewm/shift): never look ahead.
+Position-dependent rules (average price, stop/TP, breakeven, trailing giveback,
+add limits) live in bot/decide.py so the live engine and the backtester share
+them. compute() must only use past data (rolling/ewm/shift): never look ahead.
 """
+from dataclasses import dataclass
+
+import numpy as np
 import pandas as pd
 
 
@@ -37,44 +41,100 @@ def atr(df: pd.DataFrame, n: int = 14) -> pd.Series:  # ta.atr
     return rma(tr, n)
 
 
+def linreg(s: pd.Series, n: int) -> pd.Series:  # ta.linreg(source, n, 0)
+    """Value of the least-squares line at the newest bar of each n-bar window."""
+    y = s.to_numpy(dtype=float)
+    out = np.full(len(y), np.nan)
+    if len(y) >= n:
+        win = np.lib.stride_tricks.sliding_window_view(y, n)
+        x = np.arange(n, dtype=float)
+        xm = x.mean()
+        slope = ((win - win.mean(axis=1, keepdims=True)) @ (x - xm)) / ((x - xm) ** 2).sum()
+        intercept = win.mean(axis=1) - slope * xm
+        out[n - 1:] = intercept + slope * (n - 1)
+    return pd.Series(out, index=s.index)
+
+
 # --- Strategies -------------------------------------------------------------
+
+@dataclass
+class Risk:
+    """Position rules applied by bot/decide.py (fractions, not percent)."""
+    sl: float = 0.11          # stop loss from average price
+    tp: float = 0.571         # take profit from average price
+    be: float = 0.05          # move stop to average price at this profit
+    be_sticky: bool = False   # Pine recomputes BE every bar; True keeps it once hit
+    trail: float = 0.036      # exit when close gives back this much from best close (0 = off)
+    max_entries: int = 6      # Pine `pyramiding`
+    bars_exit_max: int = 0    # 0 = no time limit
+    use_momentum_exit: bool = True
+
 
 class Strategy:
     name = "base"
     warmup = 100  # candles needed before signals are valid
+    risk = Risk()
 
     def compute(self, df: pd.DataFrame) -> pd.DataFrame:
         raise NotImplementedError
 
 
-class EmaTrend(Strategy):
-    """PLACEHOLDER until the Pine script is ported.
+class VolumeReaction(Strategy):
+    """Port of "Crypto Volume Reaction Algo v6.2" (Pine v6).
 
-    Long when the fast EMA is above the slow EMA, short when below.
-    Stop = entry close -/+ ATR * multiplier.
+    Entry: volume spike + strong candle in the trend direction (EMA) with a
+    matching linear-regression slope. Adds on repeat signals (DCA), flips on an
+    opposite signal. Exits: % stop/TP from average price, breakeven at +5%,
+    trailing giveback from best close, momentum fade, and volume-climax reversal.
     """
-    name = "ema_trend"
+    name = "vol_reaction"
 
-    def __init__(self, fast: int = 21, slow: int = 55, atr_len: int = 14, atr_mult: float = 2.0):
-        self.fast, self.slow, self.atr_len, self.atr_mult = fast, slow, atr_len, atr_mult
-        self.warmup = slow * 3
+    def __init__(self, vol_len=10, vol_mult=2.0, atr_len=14, move_mult=0.5, ema_len=50,
+                 use_reg_filter=True, reg_len=30, risk: Risk | None = None):
+        self.vol_len, self.vol_mult = vol_len, vol_mult
+        self.atr_len, self.move_mult = atr_len, move_mult
+        self.ema_len = ema_len
+        self.use_reg_filter, self.reg_len = use_reg_filter, reg_len
+        self.risk = risk or Risk()
+        self.warmup = max(ema_len * 3, reg_len + 1, atr_len * 5, vol_len + 1)
 
     def compute(self, df: pd.DataFrame) -> pd.DataFrame:
         out = df.copy()
-        fast = ema(out["close"], self.fast)
-        slow = ema(out["close"], self.slow)
-        a = atr(out, self.atr_len)
+        o, c, v = out["open"], out["close"], out["volume"]
 
-        out["target"] = 0
-        out.loc[fast > slow, "target"] = 1
-        out.loc[fast < slow, "target"] = -1
-        out["stop"] = out["close"] - out["target"] * a * self.atr_mult
-        out.loc[out["target"] == 0, "stop"] = float("nan")
-        out.loc[out.index < self.warmup, "target"] = 0
+        vol_ma = sma(v, self.vol_len)
+        vol_spike = v > vol_ma * self.vol_mult
+        atr_val = atr(out, self.atr_len)
+        ema_fast = ema(c, self.ema_len)
+        reg = linreg(c, self.reg_len)
+        reg_slope = reg - reg.shift(1)
+        up_move = c - c.shift(1)
+        down_move = c.shift(1) - c
+
+        long_base = vol_spike & (c > o) & (up_move > atr_val * self.move_mult) & (c > ema_fast)
+        short_base = vol_spike & (c < o) & (down_move > atr_val * self.move_mult) & (c < ema_fast)
+        if self.use_reg_filter:
+            long_cond = long_base & (reg_slope > 0)
+            short_cond = short_base & (reg_slope < 0)
+        else:
+            long_cond, short_cond = long_base, short_base
+
+        reg_down = (reg_slope < 0) if self.use_reg_filter else False
+        reg_up = (reg_slope > 0) if self.use_reg_filter else False
+
+        warm = out.index >= self.warmup
+        out["long_cond"] = long_cond & warm
+        out["short_cond"] = short_cond & warm
+        out["mom_exit_long"] = (c < ema_fast) | reg_down
+        out["mom_exit_short"] = (c > ema_fast) | reg_up
+        out["climax_exit_long"] = vol_spike & (c < o)
+        out["climax_exit_short"] = vol_spike & (c > o)
+        out["ema"] = ema_fast
+        out["vol_spike"] = vol_spike
         return out
 
 
-STRATEGIES = {cls.name: cls for cls in (EmaTrend,)}
+STRATEGIES = {cls.name: cls for cls in (VolumeReaction,)}
 
 
 def get_strategy(name: str) -> Strategy:

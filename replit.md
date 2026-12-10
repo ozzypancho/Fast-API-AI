@@ -11,15 +11,25 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
                         dashboard ◄── engine (bot/engine.py) ──► paper account / Coinbase futures
 ```
 
+## Strategy: Crypto Volume Reaction Algo v6.2 (ported from Pine)
+`bot/strategy.py` (signals) + `bot/decide.py` (position rules), same defaults as the Pine script:
+- **Long entry:** volume > 2x its 10-bar average, green candle, move > 0.5 ATR(14),
+  close above EMA(50), linear-regression(30) slope up. Short is the mirror image.
+- **DCA:** repeat signals add to the position, up to 6 entries. Opposite signal flips.
+- **Exits:** 11% stop from average price (moved to breakeven at +5%), 57.1% take-profit,
+  3.6% trailing giveback from best close, momentum fade (close crosses EMA or slope
+  turns), volume-climax candle against the position.
+- Pine quirk kept for faithfulness: breakeven is re-evaluated every candle, so the stop
+  can move back down if profit falls under 5%. `Risk(be_sticky=True)` keeps it at
+  breakeven once hit.
+
 ## How it trades
 - **One decision per closed candle.** The forming candle is ignored, so signals
   cannot repaint or fire repeatedly. This replaces the TradingView
   "Stopped — Too many triggering" alerts.
-- **Acts only when the signal changes.** Flip long→short closes the long then
-  opens the short. Same signal again does nothing.
-- **Protective stop on every entry.** Placed on Coinbase as a stop-limit order, so
-  it works even if the app is down.
-- **No re-entry after a stop-out** until the signal changes.
+- **Protective stop on every position**, updated when the average price or breakeven
+  changes. Placed on Coinbase as a stop-limit order, so it works even if the app is
+  down. The take-profit is checked by the bot on each closed candle.
 - **Daily loss limit:** flattens and pauses until the next UTC day.
 - **Hard cap** on contracts (`MAX_CONTRACTS`).
 - **Paper mode by default.** Real orders need `BOT_MODE=live`.
@@ -32,11 +42,11 @@ Orders go to the Coinbase US perpetual-style BTC future `BTC/USD:USD`
 ```
 main.py              FastAPI app: login/2FA, dashboard, bot API
 bot/config.py        settings from environment variables
-bot/strategy.py      strategies + Pine-equivalent indicators (ema, rma, atr…)
-bot/decide.py        signal → orders rules (shared by live + backtest)
+bot/strategy.py      strategy signals + Pine-equivalent indicators (ema, rma, atr, linreg)
+bot/decide.py        position rules: entries/DCA, exits, stop/TP, sizing (shared by live + backtest)
 bot/broker.py        PaperAccount (paper + backtests) and CoinbaseFutures (live)
 bot/engine.py        live loop, state persistence, daily loss limit
-bot/backtest.py      backtester (CLI: python -m bot.backtest --days 365)
+bot/backtest.py      backtester (CLI: python -m bot.backtest --days 365 [--tv])
 bot/data.py          Coinbase candles
 tests/test_bot.py    tests (python -m pytest tests)
 templates/, static/  dashboard UI
@@ -65,10 +75,12 @@ templates/, static/  dashboard UI
 | Variable | Default | Meaning |
 |---|---|---|
 | `BOT_MODE` | `paper` | `paper` or `live` |
-| `STRATEGY` | `ema_trend` | strategy name in `bot/strategy.py` |
+| `STRATEGY` | `vol_reaction` | strategy name in `bot/strategy.py` |
 | `TIMEFRAME` | `1h` | candle size |
-| `CONTRACTS` | `1` | contracts per trade (0.01 BTC each) |
-| `MAX_CONTRACTS` | `2` | hard cap |
+| `SIZING` | `contracts` | `contracts` (fixed per entry) or `pct_equity` (like Pine) |
+| `CONTRACTS` | `1` | contracts per entry (0.01 BTC each) |
+| `PCT_EQUITY` / `LEVERAGE` | `2` / `1` | per-entry size when `SIZING=pct_equity` |
+| `MAX_CONTRACTS` | `6` | hard cap on the whole position |
 | `ALLOW_SHORTS` | `true` | allow short positions |
 | `MAX_DAILY_LOSS_USD` | `100` | daily loss limit |
 | `STOP_LIMIT_SLIPPAGE_PCT` | `0.5` | how far past the stop trigger the limit price sits |
@@ -82,8 +94,8 @@ when idle and can run several copies at once, which would miss candles or
 duplicate orders. Run a single process (no extra uvicorn workers).
 
 ## Going live checklist
-1. Port the real strategy into `bot/strategy.py` (current `ema_trend` is a placeholder).
-2. Backtest it (dashboard Backtest card or CLI) over 1–2 years.
+1. Backtest (dashboard Backtest card or CLI) over 1–2 years, with fees. As ported,
+   the strategy is slightly profitable before costs and loses money after them.
 3. Paper trade it for at least 1–2 weeks and compare with expectations.
 4. Add Coinbase keys, set `BOT_MODE=live`, `CONTRACTS=1`, and watch the first trades,
    including that the stop order appears on Coinbase.

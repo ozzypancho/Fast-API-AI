@@ -9,9 +9,9 @@ from bot.backtest import run_backtest
 from bot.broker import PaperAccount
 from bot.config import Settings
 from bot.data import closed_only, to_frame
-from bot.decide import Decider, execute
+from bot.decide import PositionManager, entry_size, execute
 from bot.engine import Engine
-from bot.strategy import get_strategy
+from bot.strategy import Risk, get_strategy, linreg
 
 HOUR = 3_600_000
 
@@ -30,35 +30,66 @@ def candles(closes, start=0):
     return to_frame(rows)
 
 
-# --- Decider -----------------------------------------------------------------
+# --- Position manager (Pine rules) --------------------------------------------
 
-def test_first_signal_is_recorded_not_traded(cfg):
-    d = Decider(cfg)
-    assert d.step(1, 0) == []
-    assert d.step(1, 0) == []
-
-
-def test_flip_closes_then_opens(cfg):
-    d = Decider(cfg, last_target=1)
-    assert d.step(-1, 1) == [("close",), ("open", -1)]
+def bar(close=100.0, long=False, short=False, mom_l=False, mom_s=False, clx_l=False, clx_s=False):
+    return {"close": close, "long_cond": long, "short_cond": short, "mom_exit_long": mom_l,
+            "mom_exit_short": mom_s, "climax_exit_long": clx_l, "climax_exit_short": clx_s}
 
 
-def test_same_signal_never_retriggers(cfg):
-    d = Decider(cfg, last_target=0)
-    assert d.step(1, 0) == [("open", 1)]
-    for _ in range(50):
-        assert d.step(1, 1) == []
+def test_entry_then_dca_adds_up_to_limit():
+    m = PositionManager(Risk(max_entries=3))
+    assert m.on_bar(bar(long=True), 0) == [("open", 1)]
+    m.after_fill(("open", 1))
+    for n in (2, 3):
+        assert m.on_bar(bar(long=True), 1) == [("add", 1)]
+        m.after_fill(("add", 1))
+        assert m.entries == n
+    assert m.on_bar(bar(long=True), 3) == []  # pyramiding limit reached
 
 
-def test_no_reentry_after_stop_out(cfg):
-    d = Decider(cfg, last_target=1)
-    assert d.step(1, 0) == []  # stopped out, signal unchanged: stay flat
+def test_opposite_signal_flips():
+    m = PositionManager(Risk(), {"dir": 1, "entries": 1})
+    assert m.on_bar(bar(short=True), 1) == [("close",), ("open", -1)]
 
 
-def test_shorts_disabled_only_closes(cfg):
-    d = Decider(replace(cfg, allow_shorts=False), last_target=1)
-    assert d.step(-1, 1) == [("close",)]
-    assert d.step(1, 0) == [("open", 1)]
+def test_momentum_and_climax_exits():
+    m = PositionManager(Risk(), {"dir": 1, "entries": 1})
+    assert m.on_bar(bar(mom_l=True), 1) == [("close",)]
+    m = PositionManager(Risk(), {"dir": -1, "entries": 1})
+    assert m.on_bar(bar(clx_s=True), -1) == [("close",)]
+    m = PositionManager(Risk(use_momentum_exit=False), {"dir": 1, "entries": 1})
+    assert m.on_bar(bar(mom_l=True), 1) == []
+
+
+def test_trailing_giveback_from_best_close():
+    m = PositionManager(Risk(trail=0.036), {"dir": 1, "entries": 1})
+    assert m.on_bar(bar(100), 1) == []
+    assert m.on_bar(bar(110), 1) == []
+    assert m.on_bar(bar(107), 1) == []        # 2.7% below best
+    assert m.on_bar(bar(106), 1) == [("close",)]  # 3.6% below best
+
+
+def test_stopped_out_position_resets_tracking():
+    m = PositionManager(Risk(), {"dir": 1, "entries": 4, "hi": 120})
+    assert m.on_bar(bar(100), 0) == []
+    assert m.entries == 0 and m.hi is None
+
+
+def test_stop_tp_and_breakeven():
+    m = PositionManager(Risk(sl=0.11, tp=0.571, be=0.05))
+    assert m.protection(1, 100, 101) == pytest.approx((89, 157.1))
+    assert m.protection(1, 100, 106)[0] == 100      # breakeven at +5%
+    assert m.protection(1, 100, 103)[0] == pytest.approx(89)  # Pine: BE not sticky
+    sticky = PositionManager(Risk(be_sticky=True))
+    sticky.protection(1, 100, 106)
+    assert sticky.protection(1, 100, 103)[0] == 100
+    assert m.protection(-1, 100, 99) == pytest.approx((111, 42.9))
+
+
+def test_shorts_disabled():
+    m = PositionManager(Risk())
+    assert m.on_bar(bar(short=True), 0, allow_shorts=False) == []
 
 
 # --- Paper account -----------------------------------------------------------
@@ -76,23 +107,37 @@ def test_paper_long_pnl_with_fees(cfg):
 def test_paper_stop_fills_at_gap_open(cfg):
     acct = PaperAccount(cfg)
     acct.market("buy", 1, 50_000)
-    acct.set_stop(1, 1, 49_000)
-    stopped = acct.check_stop({"ts": 1, "open": 48_000, "high": 48_500, "low": 47_500, "close": 48_200})
-    assert stopped and acct.contracts == 0
+    acct.set_protection(1, 49_000, 70_000)
+    hit = acct.check_exits({"ts": 1, "open": 48_000, "high": 48_500, "low": 47_500, "close": 48_200})
+    assert hit == "stop" and acct.contracts == 0
     assert acct.trades[-1]["exit"] == 48_000  # gapped past the stop
     assert acct.trades[-1]["reason"] == "stop"
 
 
-def test_execute_skips_stop_on_wrong_side(cfg):
+def test_paper_take_profit(cfg):
     acct = PaperAccount(cfg)
-    execute(acct, [("open", 1)], 50_000, 51_000, cfg)
-    assert acct.contracts == 1 and acct.stop is None
+    acct.market("sell", 1, 50_000)
+    acct.set_protection(-1, 55_000, 45_000)
+    assert acct.check_exits({"ts": 1, "open": 46_000, "high": 46_500, "low": 44_000, "close": 44_500}) == "take-profit"
+    assert acct.trades[-1]["exit"] == 45_000
 
 
-def test_execute_respects_max_contracts(cfg):
-    acct = PaperAccount(replace(cfg, contracts=10, max_contracts=2))
-    execute(acct, [("open", 1)], 50_000, 49_000, acct.cfg)
-    assert acct.contracts == 2
+def test_sizing_and_cap(cfg):
+    assert entry_size(cfg, 1000, 50_000, 0, integer=True) == 1
+    assert entry_size(replace(cfg, contracts=10, max_contracts=6), 1000, 50_000, 2, integer=True) == 4
+    pct = replace(cfg, sizing="pct_equity", pct_equity=2, leverage=1, max_contracts=1e9)
+    # 2% of $100 at $50k = 0.00004 BTC = 0.004 contracts (fractional in paper/backtest)
+    assert entry_size(pct, 100, 50_000, 0, integer=False) == pytest.approx(0.004)
+    assert entry_size(pct, 100, 50_000, 0, integer=True) == 0  # too small for a real contract
+
+
+def test_execute_skips_entry_that_rounds_to_zero(cfg):
+    class Live(PaperAccount):
+        integer_contracts = True
+    acct = Live(replace(cfg, sizing="pct_equity", pct_equity=2, leverage=1))
+    m = PositionManager(Risk())
+    execute(acct, m, [("open", 1)], 50_000, acct.cfg)
+    assert acct.contracts == 0 and m.entries == 0
 
 
 # --- Data --------------------------------------------------------------------
@@ -105,20 +150,38 @@ def test_closed_only_drops_forming_candle():
 
 # --- Strategy has no look-ahead ---------------------------------------------
 
+def random_candles(n, seed):
+    rng = np.random.default_rng(seed)
+    closes = 50_000 + np.cumsum(rng.normal(0, 250, n))
+    df = candles(list(closes))
+    df["open"] = df["close"].shift(1).fillna(df["close"])
+    df["high"] = df[["open", "close"]].max(axis=1) * 1.002
+    df["low"] = df[["open", "close"]].min(axis=1) * 0.998
+    df["volume"] = rng.lognormal(3, 0.8, n)
+    return df
+
+
 def test_strategy_signals_do_not_change_with_future_data():
-    rng = np.random.default_rng(1)
-    df = candles(list(50_000 + np.cumsum(rng.normal(0, 200, 600))))
-    s = get_strategy("ema_trend")
+    df = random_candles(800, 1)
+    s = get_strategy("vol_reaction")
     full = s.compute(df)
-    part = s.compute(df.iloc[:400].reset_index(drop=True))
-    assert (full["target"].iloc[:400].values == part["target"].values).all()
+    part = s.compute(df.iloc[:500].reset_index(drop=True))
+    for col in ("long_cond", "short_cond", "mom_exit_long", "climax_exit_short"):
+        assert (full[col].iloc[:500].values == part[col].values).all()
+    assert full["long_cond"].sum() > 0 and full["short_cond"].sum() > 0
+
+
+def test_linreg_matches_least_squares():
+    s = pd.Series([1.0, 3.0, 2.0, 5.0, 4.0, 6.0])
+    x = np.arange(4)
+    k, b = np.polyfit(x, s.iloc[-4:].values, 1)
+    assert linreg(s, 4).iloc[-1] == pytest.approx(b + k * 3)
 
 
 # --- Backtest ----------------------------------------------------------------
 
 def test_backtest_runs_and_balances(cfg):
-    rng = np.random.default_rng(7)
-    df = candles(list(50_000 + np.cumsum(rng.normal(0, 300, 2000))))
+    df = random_candles(3000, 7)
     r = run_backtest(df, replace(cfg, fee_pct=0.06, slippage_pct=0.02))
     assert r["trades"] > 0
     assert math.isclose(r["final_balance"] - r["starting_balance"], r["net_pnl"], abs_tol=0.01)
@@ -139,26 +202,25 @@ class FakeExchange:
 
 def test_engine_handles_each_candle_once(cfg, monkeypatch):
     import bot.engine as eng
-    # Uptrend then sharp drop forces an EMA flip.
-    closes = list(np.linspace(40_000, 60_000, 400)) + list(np.linspace(60_000, 45_000, 120))
-    df = candles(closes)
+    df = random_candles(600, 3)
+    sig = get_strategy("vol_reaction").compute(df)
+    # Cut the data right after a long signal so the last closed candle triggers an entry.
+    i = int(sig.index[sig["long_cond"]][-1])
+    df = df.iloc[: i + 1].reset_index(drop=True)
     now = int(df["ts"].iloc[-1]) + HOUR + 1
     monkeypatch.setattr(eng, "fetch_recent",
-                        lambda ex, sym, tf, bars: closed_only(ex.df, tf, now).tail(bars).reset_index(drop=True))
+                        lambda ex, sym, tf, bars: closed_only(ex.df, tf, now).reset_index(drop=True))
     e = Engine(cfg)
     e.data_ex = FakeExchange(df)
-    e.decider.last_target = 1  # was long
-    e.broker.market("buy", 1, 50_000)
 
     e.tick()
-    assert e.broker.position()["contracts"] == -1  # flipped short
-    trades_after_first = len(e.broker.trades)
+    assert e.broker.position()["contracts"] == 1
+    assert e.broker.stop == pytest.approx(e.broker.entry * 0.89)
     for _ in range(5):
         e.tick()  # same candle again: nothing happens
-    assert len(e.broker.trades) == trades_after_first
-    assert e.broker.position()["contracts"] == -1
+    assert e.broker.position()["contracts"] == 1 and e.manager.entries == 1
 
     # State survives a restart.
     e2 = Engine(cfg)
-    assert e2.decider.last_target == -1
-    assert e2.broker.position()["contracts"] == -1
+    assert e2.manager.entries == 1 and e2.manager.dir == 1
+    assert e2.broker.position()["contracts"] == 1

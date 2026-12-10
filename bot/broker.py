@@ -4,7 +4,7 @@ Both expose the same methods so the engine does not care which one it drives:
     equity() -> float                     account value in USD
     position() -> dict                    {"contracts": signed int, "entry": float, "upnl": float}
     market(side, contracts, price) -> float   fill price
-    set_stop(pos_sign, contracts, stop)   replace the protective stop
+    set_protection(contracts, stop, tp) -> bool   place/replace stop + TP; True if changed
     cancel_stop()
 """
 import time
@@ -14,7 +14,10 @@ from .config import Settings
 
 
 class PaperAccount:
-    """Simulated futures account. Used for paper trading and for backtests."""
+    """Simulated futures account. Used for paper trading and for backtests.
+    Allows fractional contracts so backtests can match TradingView's sizing."""
+
+    integer_contracts = False
 
     def __init__(self, cfg: Settings, state: dict | None = None):
         self.cfg = cfg
@@ -23,12 +26,13 @@ class PaperAccount:
         self.contracts = s.get("contracts", 0)
         self.entry = s.get("entry", 0.0)
         self.stop = s.get("stop")
+        self.tp = s.get("tp")
         self.trades = s.get("trades", [])
         self.last_price = s.get("last_price", 0.0)
 
     def to_state(self) -> dict:
         return {"balance": self.balance, "contracts": self.contracts, "entry": self.entry,
-                "stop": self.stop, "trades": self.trades[-500:], "last_price": self.last_price}
+                "stop": self.stop, "tp": self.tp, "trades": self.trades[-500:], "last_price": self.last_price}
 
     def _btc(self, contracts: int) -> float:
         return abs(contracts) * self.cfg.contract_size
@@ -64,46 +68,63 @@ class PaperAccount:
                                 "entry": self.entry, "exit": fill, "contracts": closed,
                                 "pnl": round(pnl - fee, 2), "reason": reason})
             self.contracts += delta
-            if self.contracts == 0:
-                self.entry, self.stop = 0.0, None
+            if abs(self.contracts) < 1e-12:
+                self.contracts, self.entry, self.stop, self.tp = 0, 0.0, None, None
         else:
             new = self.contracts + delta
             self.entry = (self.entry * abs(self.contracts) + fill * abs(delta)) / abs(new)
             self.contracts = new
         self.last_price = fill
 
-    def set_stop(self, pos_sign: int, contracts: int, stop: float) -> None:
-        self.stop = stop
+    def set_protection(self, contracts: float, stop: float, tp: float) -> bool:
+        changed = (stop, tp) != (self.stop, self.tp)
+        self.stop, self.tp = stop, tp
+        return changed
 
     def cancel_stop(self) -> None:
-        self.stop = None
+        self.stop = self.tp = None
 
-    def check_stop(self, bar: dict) -> bool:
-        """Fill the stop if this candle traded through it. Returns True if stopped out."""
-        if not self.contracts or self.stop is None:
-            return False
-        if self.contracts > 0 and bar["low"] <= self.stop:
-            # Gap down through the stop fills at the open, not the stop.
-            price = min(self.stop, bar["open"])
-            self.market("sell", self.contracts, price, bar["ts"], "stop")
-            return True
-        if self.contracts < 0 and bar["high"] >= self.stop:
-            price = max(self.stop, bar["open"])
-            self.market("buy", -self.contracts, price, bar["ts"], "stop")
-            return True
-        return False
+    def check_exits(self, bar: dict) -> str | None:
+        """Fill the stop or take-profit if this candle traded through it.
+        If both are touched in one candle, the stop is assumed first (conservative)."""
+        if not self.contracts:
+            return None
+        long = self.contracts > 0
+        side, n = ("sell" if long else "buy"), abs(self.contracts)
+        if self.stop is not None and (bar["low"] <= self.stop if long else bar["high"] >= self.stop):
+            # A gap through the stop fills at the open, not the stop.
+            price = min(self.stop, bar["open"]) if long else max(self.stop, bar["open"])
+            self.market(side, n, price, bar["ts"], "stop")
+            return "stop"
+        if self.tp is not None and (bar["high"] >= self.tp if long else bar["low"] <= self.tp):
+            price = max(self.tp, bar["open"]) if long else min(self.tp, bar["open"])
+            self._fill(side, n, price, bar["ts"], "take-profit")  # limit order: no slippage
+            return "take-profit"
+        return None
 
 
 class CoinbaseFutures:
-    """Live Coinbase Advanced futures account (US, via Coinbase Financial Markets)."""
+    """Live Coinbase Advanced futures account (US, via Coinbase Financial Markets).
+
+    The stop-loss is a real stop-limit order on Coinbase, so it works even if this
+    app is down. The take-profit (57% away by default) is checked by the engine on
+    each closed candle instead of resting on the exchange.
+    """
+
+    integer_contracts = True
 
     def __init__(self, cfg: Settings, exchange, state: dict | None = None):
         self.cfg = cfg
         self.ex = exchange
-        self.stop_order_id = (state or {}).get("stop_order_id")
+        s = state or {}
+        self.stop_order_id = s.get("stop_order_id")
+        self.stop = s.get("stop")
+        self.stop_contracts = s.get("stop_contracts")
+        self.tp = s.get("tp")
 
     def to_state(self) -> dict:
-        return {"stop_order_id": self.stop_order_id}
+        return {"stop_order_id": self.stop_order_id, "stop": self.stop,
+                "stop_contracts": self.stop_contracts, "tp": self.tp}
 
     def equity(self) -> float:
         res = self.ex.v3PrivateGetBrokerageCfmBalanceSummary()
@@ -122,7 +143,8 @@ class CoinbaseFutures:
     def mark(self, price: float) -> None:
         pass
 
-    def market(self, side: str, contracts: int, price: float, ts=None, reason: str = "") -> float:
+    def market(self, side: str, contracts: float, price: float, ts=None, reason: str = "") -> float:
+        contracts = int(contracts)
         if contracts > self.cfg.max_contracts:
             raise ValueError(f"Order of {contracts} contracts exceeds MAX_CONTRACTS={self.cfg.max_contracts}")
         # For Coinbase futures the order size is a number of contracts.
@@ -130,17 +152,23 @@ class CoinbaseFutures:
                                      params={"clientOrderId": f"bot-{uuid.uuid4().hex[:20]}"})
         return float(order.get("average") or order.get("price") or price)
 
-    def set_stop(self, pos_sign: int, contracts: int, stop: float) -> None:
+    def set_protection(self, contracts: float, stop: float, tp: float) -> bool:
+        self.tp = tp
+        n = abs(int(contracts))
+        stop = float(self.ex.price_to_precision(self.cfg.trade_symbol, stop))
+        if self.stop_order_id and stop == self.stop and n == self.stop_contracts:
+            return False  # unchanged: leave the resting order alone
         self.cancel_stop()
-        side = "sell" if pos_sign > 0 else "buy"
+        side = "sell" if contracts > 0 else "buy"
         slip = self.cfg.stop_limit_slippage_pct / 100
         limit = stop * (1 - slip) if side == "sell" else stop * (1 + slip)
         order = self.ex.create_order(
-            self.cfg.trade_symbol, "limit", side, contracts, limit,
+            self.cfg.trade_symbol, "limit", side, n, limit,
             params={"stopPrice": stop,
                     "stop_direction": "STOP_DIRECTION_STOP_DOWN" if side == "sell" else "STOP_DIRECTION_STOP_UP",
                     "clientOrderId": f"stop-{uuid.uuid4().hex[:20]}"})
-        self.stop_order_id = order["id"]
+        self.stop_order_id, self.stop, self.stop_contracts = order["id"], stop, n
+        return True
 
     def cancel_stop(self) -> None:
         if self.stop_order_id:
@@ -148,4 +176,4 @@ class CoinbaseFutures:
                 self.ex.cancel_order(self.stop_order_id, self.cfg.trade_symbol)
             except Exception:
                 pass  # already filled or cancelled
-            self.stop_order_id = None
+        self.stop_order_id = self.stop = self.stop_contracts = None

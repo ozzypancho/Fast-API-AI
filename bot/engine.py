@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from .broker import CoinbaseFutures, PaperAccount
 from .config import Settings
 from .data import TIMEFRAME_MS, fetch_recent, make_exchange
-from .decide import Decider, execute
+from .decide import PositionManager, execute, protect
 from .strategy import get_strategy
 
 
@@ -27,7 +27,7 @@ class Engine:
             self.broker = CoinbaseFutures(cfg, make_exchange(cfg, with_keys=True), self.state.get("live"))
         else:
             self.broker = PaperAccount(cfg, self.state.get("paper"))
-        self.decider = Decider(cfg, self.state.get("last_target"))
+        self.manager = PositionManager(self.strategy.risk, self.state.get("manager"))
         self.task: asyncio.Task | None = None
         self.lock = asyncio.Lock()
         self.last_error: str | None = None
@@ -49,7 +49,7 @@ class Engine:
 
     def _save(self) -> None:
         self.state.update(strategy=self.cfg.strategy, timeframe=self.cfg.timeframe,
-                          last_target=self.decider.last_target)
+                          manager=self.manager.to_state())
         self.state["live" if self.cfg.live else "paper"] = self.broker.to_state()
         tmp = self.cfg.state_file + ".tmp"
         with open(tmp, "w") as f:
@@ -86,7 +86,8 @@ class Engine:
                 price = await asyncio.to_thread(self._price)
                 side = "sell" if pos > 0 else "buy"
                 fill = await asyncio.to_thread(self.broker.market, side, abs(pos), price, None, "manual")
-                self.log("Close", f"Manual close {side.upper()} {abs(pos)} @ {fill:,.2f}", "info")
+                self.manager.after_fill(("close",))
+                self.log("Close", f"Manual close {side.upper()} {abs(pos):g} @ {fill:,.2f}", "info")
             self._save()
 
     def _price(self) -> float:
@@ -122,12 +123,18 @@ class Engine:
             return  # this candle was already handled
 
         price = float(last["close"])
+        new_bars = df[df["ts"] > self.state.get("last_ts", 0)].to_dict("records")
         if not self.cfg.live:
-            # Paper: apply stops for candles since the last check, then mark to market.
-            for bar in df[df["ts"] > self.state.get("last_ts", 0)].to_dict("records"):
-                if self.broker.check_stop(bar):
-                    self.log("Stop", f"Paper stop hit @ {self.broker.trades[-1]['exit']:,.2f}", "error")
+            # Paper: apply stop/take-profit for candles since the last check.
+            for bar in new_bars:
+                hit = self.broker.check_exits(bar)
+                if hit:
+                    self.manager.after_fill(("close",))
+                    self.log("Exit", f"Paper {hit} @ {self.broker.trades[-1]['exit']:,.2f}",
+                             "error" if hit == "stop" else "success")
             self.broker.mark(price)
+        else:
+            self._live_take_profit(new_bars, price)
 
         pos = self.broker.position()["contracts"]
         if pos == 0:
@@ -135,21 +142,35 @@ class Engine:
 
         if self._daily_loss_hit():
             if pos:
-                execute(self.broker, [("close",)], price, None, self.cfg, last_ts, self.log)
+                execute(self.broker, self.manager, [("close",)], price, self.cfg, last_ts, self.log)
             self.state["last_ts"] = last_ts
             self._save()
             return
 
-        sig = self.strategy.compute(df).iloc[-1]
-        target, stop = int(sig["target"]), float(sig["stop"])
-        actions = self.decider.step(target, pos)
+        sig = self.strategy.compute(df).iloc[-1].to_dict()
+        actions = self.manager.on_bar(sig, pos, self.cfg.allow_shorts)
+        if actions:
+            execute(self.broker, self.manager, actions, price, self.cfg, last_ts, self.log)
+        protect(self.broker, self.manager, price, self.log)
         self.state.update(last_ts=last_ts, last_signal={
             "candle": datetime.fromtimestamp(last_ts / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-            "target": target, "close": price, "stop": None if stop != stop else round(stop, 2),
+            "close": price,
+            "signal": "LONG" if sig["long_cond"] else "SHORT" if sig["short_cond"] else "none",
+            "volume_spike": bool(sig["vol_spike"]),
+            "ema": round(float(sig["ema"]), 2),
             "actions": [a[0] for a in actions]})
-        if actions:
-            execute(self.broker, actions, price, stop, self.cfg, last_ts, self.log)
         self._save()
+
+    def _live_take_profit(self, bars: list, price: float) -> None:
+        """Coinbase holds the stop; the far-away take-profit is checked here on closed candles."""
+        tp = getattr(self.broker, "tp", None)
+        pos = self.broker.position()["contracts"]
+        if not (tp and pos and bars):
+            return
+        hit = any(b["high"] >= tp for b in bars) if pos > 0 else any(b["low"] <= tp for b in bars)
+        if hit:
+            self.log("Exit", f"Take-profit {tp:,.2f} reached", "success")
+            execute(self.broker, self.manager, [("close",)], price, self.cfg, None, self.log)
 
     def _daily_loss_hit(self) -> bool:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -174,7 +195,9 @@ class Engine:
             "timeframe": self.cfg.timeframe,
             "data_symbol": self.cfg.data_symbol,
             "trade_symbol": self.cfg.trade_symbol,
-            "contracts": self.cfg.contracts,
+            "sizing": (f"{self.cfg.pct_equity:g}% equity x{self.cfg.leverage:g}" if self.cfg.sizing == "pct_equity"
+                       else f"{self.cfg.contracts} contract(s)") + f" per entry, max {self.cfg.max_contracts:g}",
+            "entries": self.manager.entries,
             "allow_shorts": self.cfg.allow_shorts,
             "max_daily_loss": self.cfg.max_daily_loss,
             "halted_today": bool(self.state.get("halted")),

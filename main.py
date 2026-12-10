@@ -257,6 +257,7 @@ async def api_positions(request: Request):
             "entry": pos["entry"],
             "upnl": pos["upnl"],
             "stop": getattr(engine.broker, "stop", None),
+            "tp": getattr(engine.broker, "tp", None),
         })
     return JSONResponse({"positions": positions})
 
