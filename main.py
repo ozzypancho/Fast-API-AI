@@ -230,6 +230,14 @@ async def api_bot_flatten(request: Request):
     return JSONResponse({"status": "success", "message": "Position closed and bot stopped"})
 
 
+@app.post("/api/bot/resume")
+async def api_bot_resume(request: Request):
+    require_session(request)
+    async with engine.lock:
+        await asyncio.to_thread(engine.resume)
+    return JSONResponse({"status": "success", "message": "Kill switch reset; new trades allowed"})
+
+
 @app.get("/api/balance")
 async def api_balance(request: Request):
     require_session(request)

@@ -28,6 +28,10 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
 - **Profit lock:** after the first add (or once the trade is +15%), the stop never sits
   below the average price + 0.5%. Each add is sized so the new average stays under the
   raised stop, so only the first entry can lose money (barring gaps through the stop).
+- **Partial take-profit:** when the COIN has moved +30% past the average price (not 30% on
+  margin; at 3x leverage that would be only a 10% coin move), half the contracts are sold
+  and the stop is locked in profit. The rest rides the trail. Mirrored for shorts (coin -30%).
+  Needs at least 2 contracts. Set in `SwingParams.take_profit` / `take_frac`.
 - **Exit:** stop, close back through the trend EMA, or an opposite entry (flip).
 - **Optional 1-2-4-8 ladder (`LADDER=on`, off by default):** the first entry becomes 4 bids
   from the signal price down to `LADDER_DEPTH_PCT` (6%) below it, sized 1-2-4-8. The first
@@ -85,6 +89,7 @@ templates/, static/  dashboard UI
 - `GET /api/bot/status`: bot state, last signal, paper trades
 - `POST /api/bot/start` / `POST /api/bot/stop`: start or stop the loop (stop leaves the position open)
 - `POST /api/bot/flatten`: close the position at market, cancel the stop, stop the loop
+- `POST /api/bot/resume`: clear the drawdown kill switch
 - `GET /api/balance`, `GET /api/positions`: account equity and open position
 - `GET /api/backtest?days=180`: run a backtest with current settings
 - `GET /api/logs`, `POST /api/change-password`, `/api/2fa/*`, `GET /health`
@@ -121,10 +126,22 @@ templates/, static/  dashboard UI
 | `MAX_CONTRACTS` | `15` | hard cap on the whole position |
 | `ALLOW_SHORTS` | `true` | allow short positions |
 | `MAX_DAILY_LOSS_USD` | `400` | daily loss limit |
-| `STOP_LIMIT_SLIPPAGE_PCT` | `0.5` | how far past the stop trigger the limit price sits |
+| `MAX_DRAWDOWN_PCT` | `20` | kill switch: no new trades once equity is this far below its peak (exits still managed). Resume from the dashboard. `0` = off |
+| `STOP_LIMIT_SLIPPAGE_PCT` | `2` | how far past the stop trigger the limit price sits (Coinbase has no stop-market orders; a wider buffer makes a fill on a fast move likelier) |
+| `FUNDING_LONG_APR` / `FUNDING_SHORT_APR` | `10` / `0` | yearly funding cost (% of notional) charged in paper + backtest; negative = you receive it |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty | phone alerts (see below) |
 | `FEE_PCT` / `SLIPPAGE_PCT` | `0.06` / `0.02` | costs used by paper + backtest |
 | `PAPER_BALANCE` | `5000` | paper starting balance |
 | `BOT_AUTOSTART` | `true` | start trading loop on boot |
+
+## Telegram alerts (one-way, nothing to approve)
+The bot never waits for you. Telegram only tells you what it already did: opens, adds,
+profit taken, exits, stops, kill switch, errors. Setup:
+1. In Telegram, message **@BotFather**, send `/newbot`, copy the token into the
+   `TELEGRAM_BOT_TOKEN` secret.
+2. Send your new bot any message, then open
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy the number in
+   `"chat":{"id": ...}` into `TELEGRAM_CHAT_ID`. Restart the app.
 
 ## Deployment
 Use a **Reserved VM** deployment (set in `.replit`). Autoscale deployments sleep

@@ -27,6 +27,9 @@ Idea (long side; shorts are the mirror image):
      there is always some exposure; deeper bids only fill on a flush, which lowers the
      average price. One stop SL% past the signal price covers them all, and the ladder
      is sized so a full fill that hits the stop loses RISK_PCT. Unfilled bids expire.
+  Partial profit: when the coin trades TAKE_PROFIT% past the average price (measured
+     on the coin, not the leveraged account), sell TAKE_FRAC of the position at the
+     candle close and lock the stop in profit; the rest rides as a runner.
   5. Exit: stop hit, trend regime breaks (close through the slow EMA), or an
      opposite entry signal (flip).
 """
@@ -66,6 +69,8 @@ class SwingParams:
     early_vol_mult: float = 2.0 # volume spike for an early reversal entry
     early_rsi: float = 35.0     # RSI must have been below this (above 100 - this for shorts)
     early_lookback: int = 12    # ... within this many candles (12 x 6h = 3 days)
+    take_profit: float = 0.30   # take partial profit when the COIN is this far past the average price (0 = off)
+    take_frac: float = 0.5      # ... selling this share of the position; the rest rides as a runner
     ladder: bool = False        # build the first entry as a 1-2-4-8 bid ladder
     ladder_levels: int = 4      # bids, sized 1, 2, 4, 8 ... (the first fills at market)
     ladder_depth: float = 0.06  # deepest bid this far past the signal price
@@ -127,7 +132,7 @@ class SwingManager:
     """Position state for SwingRetest. Same interface as decide.PositionManager."""
 
     FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked", "trend_seen",
-              "ladder_left")
+              "ladder_left", "tp_taken")
 
     def __init__(self, p: SwingParams, state: dict | None = None):
         self.p = p
@@ -143,6 +148,7 @@ class SwingManager:
         self.locked = s.get("locked", False)  # stop is locked in profit
         self.trend_seen = s.get("trend_seen", False)  # price has been on the trend's side
         self.ladder_left = s.get("ladder_left", 0)    # candles until unfilled ladder bids expire
+        self.tp_taken = s.get("tp_taken", False)      # partial profit already taken
         self.atr = s.get("atr")
 
     @property
@@ -155,7 +161,7 @@ class SwingManager:
     def _reset(self, d: int = 0) -> None:
         self.dir, self.entries = d, (1 if d else 0)
         self.ref = self.peak = self.pb_low = self.stop = self.best = self.first_qty = None
-        self.locked = self.trend_seen = False
+        self.locked = self.trend_seen = self.tp_taken = False
         self.ladder_left = 0
 
     def _add_limit(self, contracts: float, avg: float | None, stop: float, close: float) -> float | None:
@@ -182,6 +188,12 @@ class SwingManager:
                 if self.ladder_left == 0:           # bids expired: size adds from what filled
                     pre, self.first_qty = [("cancel_ladder",)], abs(contracts)
         actions = self._decide(bar, contracts, allow_shorts, avg)
+        p = self.p
+        if (p.take_profit and not self.tp_taken and d and d == self.dir and avg
+                and not any(a[0] in ("close", "open") for a in actions)
+                and (bar["close"] / avg - 1) * d >= p.take_profit):
+            self.tp_taken, self.locked = True, True
+            actions = [("reduce", p.take_frac)] + [a for a in actions if a[0] != "add"]
         if self.ladder_left and any(a[0] in ("close", "add") for a in actions):
             pre.append(("cancel_ladder",))
             self.ladder_left, self.first_qty = 0, abs(contracts)

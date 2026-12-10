@@ -13,13 +13,15 @@ from .broker import CoinbaseFutures, PaperAccount
 from .config import Settings
 from .data import TIMEFRAME_MS, fetch_recent, make_exchange
 from .decide import execute, protect
+from .notify import Telegram, wrap_log
 from .strategy import get_strategy
 
 
 class Engine:
     def __init__(self, cfg: Settings, log=lambda action, details, status="info": None):
         self.cfg = cfg
-        self.log = log
+        self.telegram = Telegram(cfg.telegram_token, cfg.telegram_chat_id, prefix=f"[{cfg.mode.upper()} {cfg.data_symbol}] ")
+        self.log = wrap_log(log, self.telegram)
         self.strategy = get_strategy(cfg.strategy)
         self.state = self._load()
         self.data_ex = make_exchange(cfg)
@@ -145,6 +147,7 @@ class Engine:
                     self.manager.after_fill(("close",))
                     self.log("Exit", f"Paper {hit} @ {self.broker.trades[-1]['exit']:,.2f}",
                              "error" if hit == "stop" else "success")
+                self.broker.accrue_funding(TIMEFRAME_MS[self.cfg.timeframe] / 3_600_000)
             self.broker.mark(price)
         else:
             self._live_take_profit(new_bars, price)
@@ -163,6 +166,9 @@ class Engine:
 
         sig = self.strategy.compute(df).iloc[-1].to_dict()
         actions = self.manager.on_bar(sig, pos, self.cfg.allow_shorts, self.broker.position()["entry"])
+        if self._drawdown_hit():
+            # Kill switch: keep managing exits, but no new trades or adds until resumed.
+            actions = [a for a in actions if a[0] in ("close", "reduce", "cancel_ladder")]
         if actions:
             execute(self.broker, self.manager, actions, price, self.cfg, last_ts, self.log)
         protect(self.broker, self.manager, price, self.log)
@@ -185,6 +191,25 @@ class Engine:
         if hit:
             self.log("Exit", f"Take-profit {tp:,.2f} reached", "success")
             execute(self.broker, self.manager, [("close",)], price, self.cfg, None, self.log)
+
+    def _drawdown_hit(self) -> bool:
+        if not self.cfg.max_drawdown_pct:
+            return False
+        equity = self.broker.equity()
+        peak = max(self.state.get("peak_equity") or equity, equity)
+        self.state["peak_equity"] = peak
+        if not self.state.get("killed") and equity < peak * (1 - self.cfg.max_drawdown_pct / 100):
+            self.state["killed"] = True
+            self.log("Risk", f"Kill switch: equity ${equity:,.2f} is {(1 - equity / peak) * 100:.1f}% below its peak "
+                             f"${peak:,.2f}. No new trades until you press Resume; open positions keep their stops.",
+                     "error")
+        return bool(self.state.get("killed"))
+
+    def resume(self) -> None:
+        """Clear the kill switch and restart the drawdown count from today's equity."""
+        self.state.update(killed=False, peak_equity=self.broker.equity())
+        self._save()
+        self.log("Risk", "Kill switch reset; new trades allowed again", "success")
 
     def _daily_loss_hit(self) -> bool:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -223,6 +248,10 @@ class Engine:
             "allow_shorts": self.cfg.allow_shorts,
             "max_daily_loss": self.cfg.max_daily_loss,
             "halted_today": bool(self.state.get("halted")),
+            "killed": bool(self.state.get("killed")),
+            "max_drawdown_pct": self.cfg.max_drawdown_pct,
+            "peak_equity": self.state.get("peak_equity"),
+            "telegram": self.telegram.enabled,
             "last_signal": self.state.get("last_signal"),
             "last_error": self.last_error,
             "trades": self.broker.trades[-20:][::-1] if isinstance(self.broker, PaperAccount) else [],

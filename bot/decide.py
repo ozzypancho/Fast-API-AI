@@ -203,6 +203,18 @@ def execute(broker, manager, actions: list[tuple], price: float, cfg: Settings,
             log("Open", f"{'LONG' if direction > 0 else 'SHORT'} ladder: {sizes[0]:g} @ {fill:,.4f}"
                         + (f", bids {bids}" if bids else "") + f", stop {stop:,.4f}", "success")
             continue
+        if action[0] == "reduce":
+            if pos:
+                n = abs(pos) * action[1]
+                n = math.floor(n) if integer else n
+                if integer and n < 1 <= abs(pos) - 1:
+                    n = 1
+                if n > 0:
+                    side = "sell" if pos > 0 else "buy"
+                    fill = broker.market(side, n, price, ts, "take-profit")
+                    log("Profit", f"Took profit on {n:g} of {abs(pos):g} contracts @ {fill:,.4f}; "
+                                  f"the rest rides with the stop locked in profit", "success")
+            continue
         if action[0] == "close":
             broker.cancel_limits()
             if pos:

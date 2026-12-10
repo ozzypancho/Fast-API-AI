@@ -50,12 +50,23 @@ class Settings:
 
     # Stop the bot for the day if realized+unrealized loss since UTC midnight exceeds this (USD).
     max_daily_loss: float = float(os.getenv("MAX_DAILY_LOSS_USD", "400"))
-    # Stop orders are stop-limit on Coinbase; the limit sits this far past the trigger.
-    stop_limit_slippage_pct: float = float(os.getenv("STOP_LIMIT_SLIPPAGE_PCT", "0.5"))
+    # Coinbase only offers stop-LIMIT orders. Once triggered the order fills at the best
+    # available price down to this far past the trigger; wider = more likely to fill in a crash.
+    stop_limit_slippage_pct: float = float(os.getenv("STOP_LIMIT_SLIPPAGE_PCT", "2"))
 
     # Costs used by paper trading and backtests.
     fee_pct: float = float(os.getenv("FEE_PCT", "0.06"))
     maker_fee_pct: float = float(os.getenv("MAKER_FEE_PCT", "0.03"))  # resting limit orders
+    # Perpetual funding (paper + backtest). Coinbase doesn't publish history to the bot,
+    # so this is an assumption: longs usually pay in bull markets. Conservative default:
+    # longs pay 10%/yr of position value, shorts get no credit.
+    funding_long_apr: float = float(os.getenv("FUNDING_LONG_APR", "10"))
+    funding_short_apr: float = float(os.getenv("FUNDING_SHORT_APR", "0"))
+    # Account kill switch: no new entries once equity is this far below its peak.
+    max_drawdown_pct: float = float(os.getenv("MAX_DRAWDOWN_PCT", "20"))
+    # Telegram notifications (optional; the bot never waits for a reply).
+    telegram_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")
     slippage_pct: float = float(os.getenv("SLIPPAGE_PCT", "0.02"))
     paper_starting_balance: float = float(os.getenv("PAPER_BALANCE", "5000"))
 

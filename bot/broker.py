@@ -53,6 +53,18 @@ class PaperAccount:
     def mark(self, price: float) -> None:
         self.last_price = price
 
+    def accrue_funding(self, hours: float) -> float:
+        """Charge perpetual-futures funding for holding the position this long.
+        Longs pay FUNDING_LONG_APR % a year of notional, shorts pay FUNDING_SHORT_APR
+        (negative = shorts receive). Returns the amount charged."""
+        if not self.contracts or not self.last_price:
+            return 0.0
+        apr = self.cfg.funding_long_apr if self.contracts > 0 else self.cfg.funding_short_apr
+        cost = self._btc(self.contracts) * self.last_price * apr / 100 * hours / 8760
+        self.balance -= cost
+        self.funding_paid = getattr(self, "funding_paid", 0.0) + cost
+        return cost
+
     def market(self, side: str, contracts: int, price: float, ts: int | None = None, reason: str = "") -> float:
         slip = self.cfg.slippage_pct / 100
         fill = price * (1 + slip) if side == "buy" else price * (1 - slip)

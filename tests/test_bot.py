@@ -430,3 +430,62 @@ def test_ladder_cancelled_when_stopped_out():
     m = SwingManager(SwingParams(ladder=True))
     m.after_fill(("ladder", 1, [(1.0, 1)], 0.9), 1.0, 1)
     assert m.on_bar(sbar(0.95, 0.85, 0.88), 0)[0] == ("cancel_ladder",)
+
+
+# --- Take-profit, funding, kill switch, notifications ------------------------
+
+@pytest.mark.parametrize("d", [1, -1])
+def test_partial_take_profit_on_coin_move_long_and_short(d):
+    """Take-profit is measured on the coin's own move from the average price, both directions."""
+    m = SwingManager(SwingParams(trail_atr=0, take_profit=0.30, take_frac=0.5))
+    m.after_fill(("open", d), 1.00, 10)
+    near = 1.00 + d * 0.29
+    assert not any(a[0] == "reduce" for a in m.on_bar(sbar(near, near, near), 10 * d, avg=1.00))
+    hit = 1.00 + d * 0.31
+    act = m.on_bar(sbar(hit, hit, hit), 10 * d, avg=1.00)
+    assert act[0] == ("reduce", 0.5) and m.tp_taken and m.locked
+    stop, _ = m.protection(5 * d, 1.00, hit)
+    assert (stop - 1.00) * d > 0                       # the runner's stop is in profit
+    assert not any(a[0] == "reduce" for a in m.on_bar(sbar(hit, hit, hit), 5 * d, avg=1.00))  # only once
+
+
+@pytest.mark.parametrize("d", [1, -1])
+def test_reduce_closes_part_of_position(cfg, d):
+    acct = PaperAccount(cfg)
+    acct.market("buy" if d > 0 else "sell", 4, 100.0)
+    execute(acct, PositionManager(Risk()), [("reduce", 0.5)], 100.0 + d * 30, cfg, 0, lambda *a: None)
+    assert acct.position()["contracts"] == 2 * d
+    assert acct.balance > 1000                          # half the profit banked
+
+
+def test_funding_long_pays_short_configurable(cfg):
+    c = replace(cfg, funding_long_apr=10, funding_short_apr=-5)
+    acct = PaperAccount(c)
+    acct.market("buy", 1, 100_000.0)                    # 1 contract = 0.01 BTC = $1,000
+    acct.mark(100_000.0)
+    assert acct.accrue_funding(8760) == pytest.approx(100.0)   # 10% a year
+    acct.market("sell", 2, 100_000.0)
+    acct.mark(100_000.0)
+    assert acct.accrue_funding(8760) == pytest.approx(-50.0)   # short receives 5%
+
+
+def test_kill_switch_blocks_new_entries_but_not_exits(cfg):
+    eng = Engine(replace(cfg, max_drawdown_pct=20))
+    eng.state["peak_equity"] = 2000.0                   # equity 1000 is 50% below
+    assert eng._drawdown_hit() and eng.state["killed"]
+    eng.resume()
+    assert not eng.state["killed"] and eng.state["peak_equity"] == 1000
+    assert not eng._drawdown_hit()
+
+
+def test_telegram_wrap_filters_and_dedupes_errors():
+    from bot.notify import Telegram, wrap_log
+    sent, logged = [], []
+    tg = Telegram("t", "c")
+    tg.send = sent.append
+    log = wrap_log(lambda *a: logged.append(a), tg)
+    log("Open", "LONG 3 @ 0.70", "success")
+    log("Signal", "nothing", "info")
+    log("Error", "timeout", "error")
+    log("Error", "timeout", "error")
+    assert len(logged) == 4 and len(sent) == 2 and "LONG" in sent[0]

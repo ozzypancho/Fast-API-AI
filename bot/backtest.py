@@ -16,7 +16,7 @@ import pandas as pd
 
 from .broker import PaperAccount
 from .config import Settings, settings
-from .data import fetch_history, make_exchange
+from .data import TIMEFRAME_MS, fetch_history, make_exchange
 from .decide import execute, protect
 from .strategy import get_strategy
 
@@ -31,6 +31,7 @@ def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None, integer: bool |
     equity_curve, entries = [], 0
     pending, prev_close = None, None
 
+    bar_hours = TIMEFRAME_MS[cfg.timeframe] / 3_600_000
     for bar in bars:
         if pending:
             entries += sum(1 for a in pending if a[0] in ("open", "add"))
@@ -41,6 +42,7 @@ def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None, integer: bool |
         if acct.check_exits(bar):
             acct.cancel_limits()
         acct.mark(bar["close"])
+        acct.accrue_funding(bar_hours)
         equity_curve.append(acct.equity())
         pos = acct.position()
         actions = mgr.on_bar(bar, pos["contracts"], cfg.allow_shorts, pos["entry"])
@@ -87,6 +89,7 @@ def summarize(acct: PaperAccount, curve: list, df: pd.DataFrame, cfg: Settings, 
         "exits": reasons,
         "btc_change_pct": round((last / first - 1) * 100, 2),
         "fees_pct_per_side": cfg.fee_pct,
+        "funding_paid": round(getattr(acct, "funding_paid", 0.0), 2),
     }
 
 

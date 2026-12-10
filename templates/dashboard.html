@@ -120,6 +120,7 @@
                         <button class="btn btn-primary" onclick="botAction('start')">Start</button>
                         <button class="btn btn-outline" onclick="botAction('stop')">Stop</button>
                         <button class="btn btn-outline" onclick="flatten()">Close Position &amp; Stop</button>
+                        <button class="btn btn-outline" id="resume-btn" style="display:none;" onclick="resumeBot()">Resume after kill switch</button>
                     </div>
                 </div>
             </section>
@@ -271,7 +272,8 @@
             try {
                 const s = await (await fetch('/api/bot/status')).json();
                 document.getElementById('bot-status').textContent =
-                    s.halted_today ? 'Halted (loss limit)' : (s.running ? 'Running' : 'Stopped');
+                    s.killed ? 'Kill switch (no new trades)' : s.halted_today ? 'Halted (loss limit)' : (s.running ? 'Running' : 'Stopped');
+                document.getElementById('resume-btn').style.display = s.killed ? '' : 'none';
                 const sig = s.last_signal;
                 document.getElementById('last-signal').textContent = sig ? sig.signal.toUpperCase() : '--';
                 const rows = [
@@ -283,6 +285,8 @@
                     ['Entries in position', s.entries + ' of ' + s.max_entries],
                     ['Shorts', s.allow_shorts ? 'Allowed' : 'Off'],
                     ['Daily loss limit', usd(s.max_daily_loss)],
+                    ['Kill switch', s.max_drawdown_pct ? (s.killed ? 'TRIPPED' : 'armed') + ' at ' + s.max_drawdown_pct + '% below peak' + (s.peak_equity ? ' (' + usd(s.peak_equity) + ')' : '') : 'off'],
+                    ['Telegram alerts', s.telegram ? 'On' : 'Off (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)'],
                     ['Last candle', sig ? sig.candle + ' · close ' + usd(sig.close) + (sig.volume_spike ? ' · volume spike' : '') : 'waiting for first candle'],
                     ['Trend EMA (100)', sig ? usd(sig.ema) : '--'],
                 ];
@@ -356,6 +360,11 @@
             if (!confirm('Close the open position at market and stop the bot?')) return;
             await botAction('flatten');
             fetchPositions(); fetchBalance();
+        }
+
+        async function resumeBot() {
+            if (!confirm('Allow new trades again? The drawdown count restarts from current equity.')) return;
+            await botAction('resume');
         }
 
         async function runBacktest() {
