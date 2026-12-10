@@ -41,15 +41,18 @@ class Engine:
                 with open(self.cfg.state_file) as f:
                     state = json.load(f)
                 # Signal memory only carries over for the same strategy/timeframe.
-                if state.get("strategy") == self.cfg.strategy and state.get("timeframe") == self.cfg.timeframe:
+                same_market = (state.get("strategy"), state.get("timeframe"), state.get("symbol")) == \
+                    (self.cfg.strategy, self.cfg.timeframe, self.cfg.trade_symbol)
+                if same_market:
                     return state
-                return {"paper": state.get("paper")}
+                # Different coin/strategy: start a fresh paper account and signal memory.
+                return {}
             except (OSError, ValueError):
                 pass
         return {}
 
     def _save(self) -> None:
-        self.state.update(strategy=self.cfg.strategy, timeframe=self.cfg.timeframe,
+        self.state.update(strategy=self.cfg.strategy, timeframe=self.cfg.timeframe, symbol=self.cfg.trade_symbol,
                           manager=self.manager.to_state())
         self.state["live" if self.cfg.live else "paper"] = self.broker.to_state()
         tmp = self.cfg.state_file + ".tmp"
@@ -192,12 +195,16 @@ class Engine:
         return {
             "running": self.running,
             "mode": self.cfg.mode,
-            "strategy": self.cfg.strategy,
+            "strategy": self.cfg.strategy + (f" ({self.cfg.entry_mode} entry)" if self.cfg.strategy == "swing_retest" else ""),
             "timeframe": self.cfg.timeframe,
             "data_symbol": self.cfg.data_symbol,
             "trade_symbol": self.cfg.trade_symbol,
-            "sizing": (f"{self.cfg.pct_equity:g}% equity x{self.cfg.leverage:g}" if self.cfg.sizing == "pct_equity"
-                       else f"{self.cfg.contracts} contract(s)") + f" per entry, max {self.cfg.max_contracts:g}",
+            "sizing": {
+                "pct_equity": f"{self.cfg.pct_equity:g}% equity x{self.cfg.leverage:g} per entry",
+                "usd": f"${self.cfg.order_usd:,.0f} per entry",
+                "risk": f"first entry risks {self.cfg.risk_pct:g}% at its stop, adds x{self.cfg.add_mult:g}",
+            }.get(self.cfg.sizing, f"{self.cfg.contracts} contract(s) per entry")
+                + f" · max {self.cfg.max_leverage:g}x leverage",
             "entries": self.manager.entries,
             "max_entries": getattr(getattr(self.manager, "p", None), "max_entries", None)
                            or self.strategy.risk.max_entries,

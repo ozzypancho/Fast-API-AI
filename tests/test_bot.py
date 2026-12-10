@@ -19,7 +19,8 @@ HOUR = 3_600_000
 
 @pytest.fixture
 def cfg(tmp_path):
-    return replace(Settings(), mode="paper", strategy="vol_reaction", timeframe="1h", fee_pct=0.0, slippage_pct=0.0, contracts=1,
+    return replace(Settings(), mode="paper", strategy="vol_reaction", timeframe="1h", sizing="contracts",
+                   data_symbol="BTC/USD", trade_symbol="BTC/USD:USD", max_leverage=1e9, fee_pct=0.0, slippage_pct=0.0, contracts=1,
                    max_contracts=2, allow_shorts=True, max_daily_loss=1e9,
                    paper_starting_balance=1000, state_file=str(tmp_path / "state.json"))
 
@@ -132,7 +133,7 @@ def test_sizing_and_cap(cfg):
     assert entry_size(pct, 100, 50_000, 0, integer=True) == 0  # too small for a real contract
     usd = replace(cfg, sizing="usd", order_usd=1500, max_contracts=1e9)
     assert entry_size(usd, 1000, 50_000, 0, integer=True) == 3  # $1,500 / $500 per contract
-    assert entry_size(usd, 100, 50_000, 0, integer=True) == 0  # 15x leverage: blocked by MAX_LEVERAGE
+    assert entry_size(replace(usd, max_leverage=3), 100, 50_000, 0, integer=True) == 0  # 15x: blocked by MAX_LEVERAGE
 
 
 def test_execute_skips_entry_that_rounds_to_zero(cfg):

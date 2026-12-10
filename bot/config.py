@@ -15,9 +15,9 @@ class Settings:
     # "paper" simulates fills locally; "live" sends real orders to Coinbase.
     mode: str = os.getenv("BOT_MODE", "paper").lower()
     # Candles the strategy reads (Coinbase spot). For XRP: DATA_SYMBOL=XRP/USD, TRADE_SYMBOL=XRP/USD:USD.
-    data_symbol: str = os.getenv("DATA_SYMBOL", "BTC/USD")
+    data_symbol: str = os.getenv("DATA_SYMBOL", "XRP/USD")
     # What gets traded: Coinbase US perpetual-style future (BTC: 0.01 BTC/contract, XRP: 500 XRP).
-    trade_symbol: str = os.getenv("TRADE_SYMBOL", "BTC/USD:USD")
+    trade_symbol: str = os.getenv("TRADE_SYMBOL", "XRP/USD:USD")
     timeframe: str = os.getenv("TIMEFRAME", "6h")
     # "swing_retest" (few long swing trades, adds on retests) or "vol_reaction" (the Pine port)
     strategy: str = os.getenv("STRATEGY", "swing_retest")
@@ -31,7 +31,7 @@ class Settings:
     #   "risk":       first entry sized so hitting its stop loses RISK_PCT % of equity
     # Adds are ADD_MULT x the first entry, shrunk if needed so the whole position
     # stays in profit at the raised stop (swing_retest).
-    sizing: str = os.getenv("SIZING", "contracts")
+    sizing: str = os.getenv("SIZING", "risk")
     contracts: int = int(os.getenv("CONTRACTS", "3"))
     order_usd: float = float(os.getenv("ORDER_USD", "50"))
     risk_pct: float = float(os.getenv("RISK_PCT", "3"))
@@ -45,14 +45,14 @@ class Settings:
     allow_shorts: bool = _bool("ALLOW_SHORTS", True)
 
     # Stop the bot for the day if realized+unrealized loss since UTC midnight exceeds this (USD).
-    max_daily_loss: float = float(os.getenv("MAX_DAILY_LOSS_USD", "100"))
+    max_daily_loss: float = float(os.getenv("MAX_DAILY_LOSS_USD", "400"))
     # Stop orders are stop-limit on Coinbase; the limit sits this far past the trigger.
     stop_limit_slippage_pct: float = float(os.getenv("STOP_LIMIT_SLIPPAGE_PCT", "0.5"))
 
     # Costs used by paper trading and backtests.
     fee_pct: float = float(os.getenv("FEE_PCT", "0.06"))
     slippage_pct: float = float(os.getenv("SLIPPAGE_PCT", "0.02"))
-    paper_starting_balance: float = float(os.getenv("PAPER_BALANCE", "1000"))
+    paper_starting_balance: float = float(os.getenv("PAPER_BALANCE", "5000"))
 
     # Start the trading loop automatically when the server boots.
     autostart: bool = _bool("BOT_AUTOSTART", True)
