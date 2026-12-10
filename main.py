@@ -85,7 +85,17 @@ def get_session_token(password: str) -> str:
     ).hexdigest()[:32]
 
 
+# Login is only required for live trading (or when REQUIRE_LOGIN=true).
+# Paper trading can't lose money, so the dashboard opens without a password.
+AUTH_REQUIRED = settings.live or os.getenv("REQUIRE_LOGIN", "").lower() in ("1", "true", "yes", "on")
+BOT_NAME = os.getenv("BOT_NAME", "Crypto Swing Bot")
+templates.env.globals["bot_name"] = BOT_NAME
+templates.env.globals["auth_required"] = AUTH_REQUIRED
+
+
 def verify_session(request: Request) -> bool:
+    if not AUTH_REQUIRED:
+        return True
     token = request.cookies.get("session_token")
     if not token or not DASHBOARD_PASSWORD:
         return False

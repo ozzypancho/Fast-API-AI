@@ -1,4 +1,4 @@
-# BTC Trading Bot (Coinbase Advanced)
+# Crypto Swing Bot (Coinbase Advanced)
 
 ## Overview
 A self-contained BTC trading bot. The strategy runs inside this FastAPI app on
@@ -134,6 +134,8 @@ templates/, static/  dashboard UI
 | `MAX_DAILY_LOSS_USD` | `400` | daily loss limit |
 | `MAINT_MARGIN_PCT` / `LIQUIDATION_FEE_PCT` | `5` / `1` | paper + backtest liquidation model (cross margin: liquidated when equity falls to this % of notional) |
 | `SWING_STOP_PCT` | `8` | swing strategy stop distance from the average price |
+| `REQUIRE_LOGIN` | `false` | the dashboard needs a password only in live mode, or when this is `true` |
+| `BOT_NAME` | `Crypto Swing Bot` | name shown on the dashboard |
 | `MAX_DRAWDOWN_PCT` | `30` | kill switch: no new trades once equity is this far below its peak (exits still managed). Resume from the dashboard. `0` = off |
 | `STOP_LIMIT_SLIPPAGE_PCT` | `2` | how far past the stop trigger the limit price sits (Coinbase has no stop-market orders; a wider buffer makes a fill on a fast move likelier) |
 | `FUNDING_LONG_APR` / `FUNDING_SHORT_APR` | `10` / `0` | yearly funding cost (% of notional) charged in paper + backtest; negative = you receive it |
