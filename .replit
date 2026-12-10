@@ -16,7 +16,7 @@ author = "agent"
 
 [[workflows.workflow.tasks]]
 task = "workflow.run"
-args = "BTC Trading Bot"
+args = "Crypto Swing Bot"
 
 [[workflows.workflow]]
 name = "Crypto Swing Bot"
