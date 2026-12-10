@@ -101,7 +101,7 @@ templates/, static/  dashboard UI
 - `GET /api/logs`, `POST /api/change-password`, `/api/2fa/*`, `GET /health`
 
 ## Secrets / environment variables
-**Dashboard (required):** `DASHBOARD_PASSWORD`, `SESSION_SECRET`; optional `TOTP_SECRET`.
+**Dashboard login (live mode only):** `DASHBOARD_PASSWORD`, `SESSION_SECRET`; optional `TOTP_SECRET`. Paper mode opens without a password.
 
 **Coinbase (live mode only):**
 - `COINBASE_API_KEY`: CDP API key name (`organizations/.../apiKeys/...`)
