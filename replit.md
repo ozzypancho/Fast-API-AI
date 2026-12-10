@@ -32,6 +32,12 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
   margin; at 3x leverage that would be only a 10% coin move), half the contracts are sold
   and the stop is locked in profit. The rest rides the trail. Mirrored for shorts (coin -30%).
   Needs at least 2 contracts. Set in `SwingParams.take_profit` / `take_frac`.
+- **Optional climax trim (off; `SwingParams.climax_tp`):** sell 25% on a candle whose body is
+  >= 2 ATR and makes a new high (new low for shorts), then buy it back on the next confirmed
+  retest. Backtests: no better on XRP, worse on BTC (big candles to new highs were usually
+  continuation, not tops), so it stays off.
+- **Fear & Greed Index:** shown on the dashboard and in Telegram alerts as context only.
+  Backtests found no reliable edge from trading on it.
 - **Exit:** stop, close back through the trend EMA, or an opposite entry (flip).
 - **Optional 1-2-4-8 ladder (`LADDER=on`, off by default):** the first entry becomes 4 bids
   from the signal price down to `LADDER_DEPTH_PCT` (6%) below it, sized 1-2-4-8. The first

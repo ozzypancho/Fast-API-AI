@@ -33,6 +33,7 @@ Idea (long side; shorts are the mirror image):
   5. Exit: stop hit, trend regime breaks (close through the slow EMA), or an
      opposite entry signal (flip).
 """
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -71,6 +72,11 @@ class SwingParams:
     early_lookback: int = 12    # ... within this many candles (12 x 6h = 3 days)
     take_profit: float = 0.30   # take partial profit when the COIN is this far past the average price (0 = off)
     take_frac: float = 0.5      # ... selling this share of the position; the rest rides as a runner
+    climax_tp: bool = False     # trim on big candles that make a new high (new low for shorts)
+    climax_atr: float = 2.0     # ... candle body at least this many ATRs in the trade's direction
+    climax_frac: float = 0.25   # ... selling this share of the position each time
+    climax_vol: bool = False    # ... and only on a volume spike
+    refill: bool = True         # buy the trimmed contracts back on the next confirmed retest
     ladder: bool = False        # build the first entry as a 1-2-4-8 bid ladder
     ladder_levels: int = 4      # bids, sized 1, 2, 4, 8 ... (the first fills at market)
     ladder_depth: float = 0.06  # deepest bid this far past the signal price
@@ -132,7 +138,7 @@ class SwingManager:
     """Position state for SwingRetest. Same interface as decide.PositionManager."""
 
     FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked", "trend_seen",
-              "ladder_left", "tp_taken")
+              "ladder_left", "tp_taken", "trimmed")
 
     def __init__(self, p: SwingParams, state: dict | None = None):
         self.p = p
@@ -149,6 +155,7 @@ class SwingManager:
         self.trend_seen = s.get("trend_seen", False)  # price has been on the trend's side
         self.ladder_left = s.get("ladder_left", 0)    # candles until unfilled ladder bids expire
         self.tp_taken = s.get("tp_taken", False)      # partial profit already taken
+        self.trimmed = s.get("trimmed", 0)            # contracts sold on climax candles, not yet bought back
         self.atr = s.get("atr")
 
     @property
@@ -163,6 +170,7 @@ class SwingManager:
         self.ref = self.peak = self.pb_low = self.stop = self.best = self.first_qty = None
         self.locked = self.trend_seen = self.tp_taken = False
         self.ladder_left = 0
+        self.trimmed = 0
 
     def _add_limit(self, contracts: float, avg: float | None, stop: float, close: float) -> float | None:
         """Largest add that keeps the new average price on the profit side of the stop.
@@ -194,12 +202,28 @@ class SwingManager:
                 and (bar["close"] / avg - 1) * d >= p.take_profit):
             self.tp_taken, self.locked = True, True
             actions = [("reduce", p.take_frac)] + [a for a in actions if a[0] != "add"]
+        elif p.climax_tp and d and d == self.dir and avg and self._climax(bar, d, avg) \
+                and not any(a[0] in ("close", "open") for a in actions):
+            # Big candle to a new high: bank part of it, buy it back on the next retest.
+            self.locked = True
+            self.trimmed += math.floor(abs(contracts) * p.climax_frac) or (1 if abs(contracts) >= 2 else 0)
+            actions = [("reduce", p.climax_frac)] + [a for a in actions if a[0] != "add"]
+        if p.climax_tp and p.refill and self.trimmed:
+            actions = [a + (self.trimmed,) if a[0] == "add" else a for a in actions]
         if self.ladder_left and any(a[0] in ("close", "add") for a in actions):
             pre.append(("cancel_ladder",))
             self.ladder_left, self.first_qty = 0, abs(contracts)
         if self.p.ladder:
             actions = [self._ladder(a, bar["close"]) if a[0] == "open" else a for a in actions]
         return pre + actions
+
+    def _climax(self, bar: dict, d: int, avg: float) -> bool:
+        p = self.p
+        body = (bar["close"] - bar["open"]) * d
+        new_extreme = self.peak is not None and self.pb_low is None and (
+            bar["high"] >= self.peak if d > 0 else bar["low"] <= self.peak)
+        return (bool(self.atr) and body >= p.climax_atr * self.atr and new_extreme
+                and (bar["close"] / avg - 1) * d > 0 and (not p.climax_vol or bool(bar.get("vol_spike"))))
 
     def _ladder(self, action: tuple, close: float) -> tuple:
         """("ladder", dir, [(price, weight), ...], stop) replacing a plain open."""
@@ -280,6 +304,8 @@ class SwingManager:
             if action[0] == "ladder":
                 self.stop, self.ladder_left = action[3], self.p.ladder_bars
         elif action[0] == "add":
+            if len(action) > 3 and qty:
+                self.trimmed = max(0, self.trimmed - qty)
             self.entries += 1
             self.ref = fill
             self.locked = True

@@ -125,7 +125,9 @@ def entry_size(cfg: Settings, equity: float, price: float, current: float, integ
     """
     cs = cfg.contract_size
     first = getattr(manager, "first_qty", None)
-    if action[0] == "add" and first:
+    if action[0] == "add" and len(action) > 3 and action[3]:
+        n = action[3]  # buy back contracts trimmed on a climax candle
+    elif action[0] == "add" and first:
         n = first * cfg.add_mult
     elif cfg.sizing == "pct_equity":
         n = cfg.pct_equity / 100 * cfg.leverage * equity / (price * cs)

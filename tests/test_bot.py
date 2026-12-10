@@ -489,3 +489,23 @@ def test_telegram_wrap_filters_and_dedupes_errors():
     log("Error", "timeout", "error")
     log("Error", "timeout", "error")
     assert len(logged) == 4 and len(sent) == 2 and "LONG" in sent[0]
+
+
+@pytest.mark.parametrize("d", [1, -1])
+def test_climax_trim_on_big_new_high_candle_then_buy_back(d):
+    p = SwingParams(trail_atr=0, take_profit=0, climax_tp=True, climax_atr=2.0, climax_frac=0.25, run=0.10, pullback=0.05)
+    m = SwingManager(p)
+    m.after_fill(("open", d), 1.00, 8)
+    px = lambda x: 1 + d * x
+    b = dict(sbar(max(px(0.05), px(0.12)), min(px(0.05), px(0.12)), px(0.12), atr=0.02), open=px(0.05))
+    act = m.on_bar(b, 8 * d, avg=1.00)
+    assert act == [("reduce", 0.25)] and m.trimmed == 2
+    small = dict(sbar(max(px(0.13), px(0.12)), min(px(0.13), px(0.12)), px(0.13), atr=0.02), open=px(0.12))
+    assert m.on_bar(small, 6 * d, avg=1.00) == []      # small candle: keep holding
+    m.trimmed = 2
+    m.after_fill(("add", d, None, 2), px(0.10), 2)
+    assert m.trimmed == 0
+
+
+def test_buy_back_size_overrides_add_size(cfg):
+    assert entry_size(replace(cfg, max_contracts=10), 1e6, 100.0, 1, True, ("add", 1, None, 3), None) == 3
