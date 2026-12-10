@@ -557,3 +557,15 @@ def test_reference_row_shape():
     r = _row(df, "1h")
     assert r["trend"] == "Up" and r["rsi"] > 70 and r["volume_x"] == pytest.approx(3.0)
     assert r["change_24h_pct"] == pytest.approx((closes[-1] / closes[-25] - 1) * 100, abs=0.01)
+
+
+def test_flush_fade_enters_on_flush_and_exits_on_time():
+    from bot.flush import FlushManager, FlushParams
+    m = FlushManager(FlushParams(hold=2, stop_atr=2.0))
+    sig = {"close": 100.0, "atr": 1.0, "long_cond": True, "short_cond": False}
+    assert m.on_bar(sig, 0) == [("open", 1)] and m.initial_sl == pytest.approx(0.02)
+    m.after_fill(("open", 1), 100.0, 3)
+    quiet = dict(sig, long_cond=False)
+    assert m.on_bar(quiet, 3) == []
+    assert m.on_bar(quiet, 3) == [("close",)]
+    assert m.protection(3, 100.0, 101.0)[0] == pytest.approx(98.0)

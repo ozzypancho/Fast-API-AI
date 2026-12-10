@@ -142,6 +142,9 @@ class VolumeReaction(Strategy):
 def get_strategy(name: str) -> Strategy:
     from .config import settings
     from .swing import SwingParams, SwingRetest, SwingTakeProfit, take_profit_params
+    from .flush import FlushFade
+    if name == FlushFade.name:
+        return FlushFade()
     if name == SwingTakeProfit.name:
         return SwingTakeProfit(take_profit_params(entry_mode=settings.entry_mode, sl=settings.tp_stop))
     if name == SwingRetest.name:
@@ -149,5 +152,5 @@ def get_strategy(name: str) -> Strategy:
                                        ladder_levels=settings.ladder_levels, ladder_depth=settings.ladder_depth))
     STRATEGIES = {cls.name: cls for cls in (VolumeReaction,)}
     if name not in STRATEGIES:
-        raise ValueError(f"Unknown strategy '{name}'. Available: swing_retest, swing_tp, {', '.join(STRATEGIES)}")
+        raise ValueError(f"Unknown strategy '{name}'. Available: swing_retest, swing_tp, flush_fade, {', '.join(STRATEGIES)}")
     return STRATEGIES[name]()

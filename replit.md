@@ -184,3 +184,11 @@ Backtests (XRP/BTC 6h, 2019-2026, fees + funding, isolated margin, stop at 80% o
 - BTC prefers holding; early profit-taking cut its winners.
 Building blocks already in the code: `SwingParams.tp_ladder`, `max_entries=1`,
 `ISOLATED_LEVERAGE` / `MAINT_MARGIN_PCT` liquidation model, `max_leverage_used` in backtests.
+
+## Research notes: Flush Fade (1h, tested and rejected)
+`bot/flush.py` (`STRATEGY=flush_fade`): fade 1h candles with RSI(14) < 20 / > 80 on 2.5-3x volume,
+hold 1-4 hours, ATR stop. Tested on 12 Coinbase futures coins, 7 years of 1h data, settings
+chosen on 2019-22 and checked on 2023-26: none of 48 settings made money out of sample
+(0 of 12 coins profitable with the in-sample best). Without a stop and with maker fees it
+was still negative in 2023-26. Kept for reference; not run as a bot. Other 1h ideas screened
+(RSI(2) dips, 24h breakouts, US-open breakouts, BTC-leads-XRP) did not beat ~0.16% costs either.

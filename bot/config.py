@@ -7,7 +7,10 @@ def _bool(name: str, default: bool) -> bool:
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
-CONTRACT_SIZES = {"BTC": 0.01, "XRP": 500.0}
+# Coinbase US perpetual-style futures (nano contracts): coin per contract.
+CONTRACT_SIZES = {"BTC": 0.01, "ETH": 0.1, "XRP": 500.0, "SOL": 5.0, "DOGE": 5000.0, "LTC": 5.0, "ADA": 1000.0,
+                  "AVAX": 10.0, "LINK": 50.0, "DOT": 100.0, "BCH": 1.0, "XLM": 5000.0, "SUI": 500.0, "HBAR": 5000.0,
+                  "SHIB": 10000.0, "PEPE": 100000.0, "AAVE": 5.0, "NEAR": 500.0, "BNB": 1.0, "ZEC": 1.0}
 
 
 @dataclass
