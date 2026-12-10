@@ -7,16 +7,20 @@ def _bool(name: str, default: bool) -> bool:
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
+CONTRACT_SIZES = {"BTC": 0.01, "XRP": 500.0}
+
+
 @dataclass
 class Settings:
     # "paper" simulates fills locally; "live" sends real orders to Coinbase.
     mode: str = os.getenv("BOT_MODE", "paper").lower()
-    # Candles the strategy reads (Coinbase spot BTC-USD, like the TradingView BTCUSD chart).
+    # Candles the strategy reads (Coinbase spot). For XRP: DATA_SYMBOL=XRP/USD, TRADE_SYMBOL=XRP/USD:USD.
     data_symbol: str = os.getenv("DATA_SYMBOL", "BTC/USD")
-    # What gets traded: Coinbase US perpetual-style BTC future (1 contract = 0.01 BTC).
+    # What gets traded: Coinbase US perpetual-style future (BTC: 0.01 BTC/contract, XRP: 500 XRP).
     trade_symbol: str = os.getenv("TRADE_SYMBOL", "BTC/USD:USD")
-    timeframe: str = os.getenv("TIMEFRAME", "1h")
-    strategy: str = os.getenv("STRATEGY", "vol_reaction")
+    timeframe: str = os.getenv("TIMEFRAME", "6h")
+    # "swing_retest" (few long swing trades, adds on retests) or "vol_reaction" (the Pine port)
+    strategy: str = os.getenv("STRATEGY", "swing_retest")
 
     # Size of EACH entry (the strategy can add up to 6 times):
     #   "contracts":  fixed CONTRACTS per entry
@@ -28,7 +32,7 @@ class Settings:
     pct_equity: float = float(os.getenv("PCT_EQUITY", "2"))
     leverage: float = float(os.getenv("LEVERAGE", "1"))
     # Hard cap on the whole position, across all adds.
-    max_contracts: float = float(os.getenv("MAX_CONTRACTS", "6"))
+    max_contracts: float = float(os.getenv("MAX_CONTRACTS", "5"))
     allow_shorts: bool = _bool("ALLOW_SHORTS", True)
 
     # Stop the bot for the day if realized+unrealized loss since UTC midnight exceeds this (USD).
@@ -56,7 +60,14 @@ class Settings:
 
     @property
     def contract_size(self) -> float:
-        return 0.01  # BTC per contract for Coinbase BIP/BIT futures
+        """Coins per futures contract. Coinbase: BTC 0.01, XRP 500. Checked against
+        the exchange when trading live; set CONTRACT_SIZE for other coins."""
+        if os.getenv("CONTRACT_SIZE"):
+            return float(os.getenv("CONTRACT_SIZE"))
+        base = self.trade_symbol.split("/")[0]
+        if base not in CONTRACT_SIZES:
+            raise ValueError(f"Unknown contract size for {base}; set CONTRACT_SIZE")
+        return CONTRACT_SIZES[base]
 
 
 settings = Settings()

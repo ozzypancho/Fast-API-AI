@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from .broker import CoinbaseFutures, PaperAccount
 from .config import Settings
 from .data import TIMEFRAME_MS, fetch_recent, make_exchange
-from .decide import PositionManager, execute, protect
+from .decide import execute, protect
 from .strategy import get_strategy
 
 
@@ -27,7 +27,7 @@ class Engine:
             self.broker = CoinbaseFutures(cfg, make_exchange(cfg, with_keys=True), self.state.get("live"))
         else:
             self.broker = PaperAccount(cfg, self.state.get("paper"))
-        self.manager = PositionManager(self.strategy.risk, self.state.get("manager"))
+        self.manager = self.strategy.make_manager(self.state.get("manager"))
         self.task: asyncio.Task | None = None
         self.lock = asyncio.Lock()
         self.last_error: str | None = None
@@ -198,6 +198,8 @@ class Engine:
             "sizing": (f"{self.cfg.pct_equity:g}% equity x{self.cfg.leverage:g}" if self.cfg.sizing == "pct_equity"
                        else f"{self.cfg.contracts} contract(s)") + f" per entry, max {self.cfg.max_contracts:g}",
             "entries": self.manager.entries,
+            "max_entries": getattr(getattr(self.manager, "p", None), "max_entries", None)
+                           or self.strategy.risk.max_entries,
             "allow_shorts": self.cfg.allow_shorts,
             "max_daily_loss": self.cfg.max_daily_loss,
             "halted_today": bool(self.state.get("halted")),

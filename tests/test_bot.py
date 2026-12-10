@@ -12,13 +12,14 @@ from bot.data import closed_only, to_frame
 from bot.decide import PositionManager, entry_size, execute
 from bot.engine import Engine
 from bot.strategy import Risk, get_strategy, linreg
+from bot.swing import SwingManager, SwingParams, SwingRetest
 
 HOUR = 3_600_000
 
 
 @pytest.fixture
 def cfg(tmp_path):
-    return replace(Settings(), mode="paper", fee_pct=0.0, slippage_pct=0.0, contracts=1,
+    return replace(Settings(), mode="paper", strategy="vol_reaction", timeframe="1h", fee_pct=0.0, slippage_pct=0.0, contracts=1,
                    max_contracts=2, allow_shorts=True, max_daily_loss=1e9,
                    paper_starting_balance=1000, state_file=str(tmp_path / "state.json"))
 
@@ -226,3 +227,74 @@ def test_engine_handles_each_candle_once(cfg, monkeypatch):
     e2 = Engine(cfg)
     assert e2.manager.entries == 1 and e2.manager.dir == 1
     assert e2.broker.position()["contracts"] == 1
+
+
+# --- Swing retest ------------------------------------------------------------
+
+def sbar(high, low, close, long_add=False, long_exit=False, long_entry=False, short_entry=False, atr=0.01):
+    return {"high": high, "low": low, "close": close, "atr": atr, "long_entry": long_entry,
+            "short_entry": short_entry, "long_add": long_add, "short_add": False,
+            "long_exit": long_exit, "short_exit": False}
+
+
+def test_swing_adds_on_retests_and_raises_stop():
+    """0.70 entry -> 0.80 -> retest 0.73 -> add; 0.85 -> retest 0.80 -> add."""
+    m = SwingManager(SwingParams(run=0.10, pullback=0.05, trail_atr=0, sl=0.10))
+    assert m.on_bar(sbar(0.70, 0.69, 0.70, long_entry=True), 0) == [("open", 1)]
+    m.after_fill(("open", 1), 0.70)
+    assert m.on_bar(sbar(0.80, 0.74, 0.79), 1) == []          # run to 0.80
+    assert m.on_bar(sbar(0.77, 0.73, 0.74), 1) == []          # pullback to 0.73, no bounce yet
+    assert m.on_bar(sbar(0.76, 0.735, 0.755, long_add=True), 1) == [("add", 1)]
+    m.after_fill(("add", 1), 0.755)
+    assert m.stop == pytest.approx(0.73 * 0.99)               # stop under the retest low
+    assert m.on_bar(sbar(0.85, 0.80, 0.84), 1) == []          # run to 0.85 (12.6% above add)
+    assert m.on_bar(sbar(0.83, 0.80, 0.81), 1) == []          # retest 0.80, above last add
+    assert m.on_bar(sbar(0.83, 0.805, 0.825, long_add=True), 1) == [("add", 1)]
+    m.after_fill(("add", 1), 0.825)
+    assert m.entries == 3 and m.stop == pytest.approx(0.80 * 0.99)
+    stop, tp = m.protection(3, 0.76, 0.825)
+    assert stop == pytest.approx(0.792) and tp is None
+
+
+def test_swing_no_add_when_retest_breaks_below_last_entry():
+    m = SwingManager(SwingParams(run=0.10, pullback=0.05))
+    m.after_fill(("open", 1), 0.70)
+    m.on_bar(sbar(0.80, 0.75, 0.79), 1)
+    m.on_bar(sbar(0.75, 0.68, 0.69), 1)                        # lower low under entry: not a retest
+    assert m.on_bar(sbar(0.72, 0.69, 0.715, long_add=True), 1) == []
+
+
+def test_swing_trend_break_exits_and_flip():
+    m = SwingManager(SwingParams())
+    m.after_fill(("open", 1), 0.70)
+    assert m.on_bar(sbar(0.71, 0.65, 0.66, long_exit=True), 1) == [("close",)]
+    m = SwingManager(SwingParams())
+    m.after_fill(("open", 1), 0.70)
+    assert m.on_bar(sbar(0.71, 0.65, 0.66, short_entry=True), 1) == [("close",), ("open", -1)]
+
+
+def test_swing_hard_stop_and_atr_trail():
+    m = SwingManager(SwingParams(sl=0.10, trail_atr=4))
+    m.after_fill(("open", 1), 1.00)
+    m.on_bar(sbar(1.01, 0.99, 1.00, atr=0.01), 1)
+    assert m.protection(1, 1.00, 1.00)[0] == pytest.approx(0.96)  # 4 ATR trail beats 10% stop
+    m.on_bar(sbar(1.50, 1.40, 1.50, atr=0.05), 1)
+    assert m.protection(1, 1.00, 1.50)[0] == pytest.approx(1.30)  # trail follows best close
+    s = SwingManager(SwingParams(sl=0.10, trail_atr=0))
+    s.after_fill(("open", -1), 1.00)
+    assert s.protection(-1, 1.00, 1.00)[0] == pytest.approx(1.10)
+
+
+def test_swing_backtest_and_no_lookahead(cfg):
+    df = random_candles(2500, 11)
+    st = SwingRetest()
+    full, part = st.compute(df), st.compute(df.iloc[:1500].reset_index(drop=True))
+    for col in ("long_entry", "short_entry", "long_add", "long_exit"):
+        assert (full[col].iloc[:1500].values == part[col].values).all()
+    r = run_backtest(df, replace(cfg, strategy="swing_retest", timeframe="6h"))
+    assert math.isclose(r["final_balance"] - r["starting_balance"], r["net_pnl"], abs_tol=0.01)
+
+
+def test_contract_sizes():
+    assert replace(Settings(), trade_symbol="XRP/USD:USD").contract_size == 500
+    assert replace(Settings(), trade_symbol="BTC/USD:USD").contract_size == 0.01

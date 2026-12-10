@@ -17,7 +17,7 @@ import pandas as pd
 from .broker import PaperAccount
 from .config import Settings, settings
 from .data import fetch_history, make_exchange
-from .decide import PositionManager, execute, protect
+from .decide import execute, protect
 from .strategy import get_strategy
 
 
@@ -25,7 +25,7 @@ def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None) -> dict:
     strat = strategy or get_strategy(cfg.strategy)
     bars = strat.compute(df).to_dict("records")
     acct = PaperAccount(cfg)
-    mgr = PositionManager(strat.risk)
+    mgr = strat.make_manager()
     equity_curve, entries = [], 0
     pending, prev_close = None, None
 

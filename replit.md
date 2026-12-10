@@ -11,7 +11,19 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
                         dashboard ◄── engine (bot/engine.py) ──► paper account / Coinbase futures
 ```
 
-## Strategy: Crypto Volume Reaction Algo v6.2 (ported from Pine)
+## Strategy: Swing Retest (default, `STRATEGY=swing_retest`, `TIMEFRAME=6h`)
+`bot/swing.py`. Few long-lasting trades that scale in on confirmed retests. Longs and shorts.
+- **Trend regime:** price above a rising EMA(100) for longs, below a falling one for shorts.
+- **Entry:** RSI(14) crosses 50 on a candle in the trend direction with volume > 1.5x average.
+- **Retest add (up to 4 adds):** after a 10% run from the last entry, a pullback of at least
+  5% that holds above the last entry (higher low), then RSI turns back with volume.
+  E.g. 0.70 entry -> 0.80 -> retest 0.73 -> add; 0.85 -> retest 0.80 -> add.
+- **Stop (one for the whole position):** the highest of 10% below average price,
+  1% under the latest retest low, and 6 x ATR under the best close.
+- **Exit:** stop, close back through the trend EMA, or an opposite entry (flip).
+- Defaults are a starting point; early backtests have small trade counts.
+
+## Strategy: Crypto Volume Reaction Algo v6.2 (ported from Pine, `STRATEGY=vol_reaction`)
 `bot/strategy.py` (signals) + `bot/decide.py` (position rules), same defaults as the Pine script:
 - **Long entry:** volume > 2x its 10-bar average, green candle, move > 0.5 ATR(14),
   close above EMA(50), linear-regression(30) slope up. Short is the mirror image.
@@ -75,13 +87,15 @@ templates/, static/  dashboard UI
 | Variable | Default | Meaning |
 |---|---|---|
 | `BOT_MODE` | `paper` | `paper` or `live` |
-| `STRATEGY` | `vol_reaction` | strategy name in `bot/strategy.py` |
-| `TIMEFRAME` | `1h` | candle size |
+| `STRATEGY` | `swing_retest` | `swing_retest` or `vol_reaction` |
+| `TIMEFRAME` | `6h` | candle size (Coinbase: 1m 5m 15m 30m 1h 2h 6h 1d) |
+| `DATA_SYMBOL` / `TRADE_SYMBOL` | `BTC/USD` / `BTC/USD:USD` | XRP: `XRP/USD` / `XRP/USD:USD` |
+| `CONTRACT_SIZE` | auto | coins per contract (BTC 0.01, XRP 500); checked against Coinbase live |
 | `SIZING` | `contracts` | `contracts` (fixed per entry), `pct_equity` (like Pine) or `usd` |
 | `CONTRACTS` | `1` | contracts per entry (0.01 BTC each) |
 | `PCT_EQUITY` / `LEVERAGE` | `2` / `1` | per-entry size when `SIZING=pct_equity` |
 | `ORDER_USD` | `50` | per-entry notional when `SIZING=usd` |
-| `MAX_CONTRACTS` | `6` | hard cap on the whole position |
+| `MAX_CONTRACTS` | `5` | hard cap on the whole position |
 | `ALLOW_SHORTS` | `true` | allow short positions |
 | `MAX_DAILY_LOSS_USD` | `100` | daily loss limit |
 | `STOP_LIMIT_SLIPPAGE_PCT` | `0.5` | how far past the stop trigger the limit price sits |

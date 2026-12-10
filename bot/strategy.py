@@ -78,6 +78,11 @@ class Strategy:
     def compute(self, df: pd.DataFrame) -> pd.DataFrame:
         raise NotImplementedError
 
+    def make_manager(self, state: dict | None = None):
+        """Position rules for this strategy (see bot/decide.py)."""
+        from .decide import PositionManager
+        return PositionManager(self.risk, state)
+
 
 class VolumeReaction(Strategy):
     """Port of "Crypto Volume Reaction Algo v6.2" (Pine v6).
@@ -134,10 +139,9 @@ class VolumeReaction(Strategy):
         return out
 
 
-STRATEGIES = {cls.name: cls for cls in (VolumeReaction,)}
-
-
 def get_strategy(name: str) -> Strategy:
+    from .swing import SwingRetest
+    STRATEGIES = {cls.name: cls for cls in (VolumeReaction, SwingRetest)}
     if name not in STRATEGIES:
         raise ValueError(f"Unknown strategy '{name}'. Available: {', '.join(STRATEGIES)}")
     return STRATEGIES[name]()

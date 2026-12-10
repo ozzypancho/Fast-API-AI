@@ -116,6 +116,10 @@ class CoinbaseFutures:
     def __init__(self, cfg: Settings, exchange, state: dict | None = None):
         self.cfg = cfg
         self.ex = exchange
+        market = exchange.load_markets()[cfg.trade_symbol]
+        if float(market.get("contractSize") or 0) != cfg.contract_size:
+            raise ValueError(f"{cfg.trade_symbol} contract size is {market.get('contractSize')} on Coinbase, "
+                             f"bot assumes {cfg.contract_size}: set CONTRACT_SIZE")
         s = state or {}
         self.stop_order_id = s.get("stop_order_id")
         self.stop = s.get("stop")

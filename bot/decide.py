@@ -82,7 +82,7 @@ class PositionManager:
                 actions.append(("add", -1))
         return actions
 
-    def after_fill(self, action: tuple) -> None:
+    def after_fill(self, action: tuple, fill: float | None = None) -> None:
         if action[0] == "open":
             self.dir, self.entries, self.bars, self.be_hit = action[1], 1, 0, False
             self.hi = self.lo = None
@@ -122,7 +122,7 @@ def entry_size(cfg: Settings, equity: float, price: float, current: float, integ
     return math.floor(n) if integer else max(n, 0.0)
 
 
-def execute(broker, manager: PositionManager, actions: list[tuple], price: float, cfg: Settings,
+def execute(broker, manager, actions: list[tuple], price: float, cfg: Settings,
             ts: int | None = None, log=lambda *a: None) -> None:
     integer = getattr(broker, "integer_contracts", False)
     for action in actions:
@@ -132,7 +132,7 @@ def execute(broker, manager: PositionManager, actions: list[tuple], price: float
                 side = "sell" if pos > 0 else "buy"
                 broker.cancel_stop()
                 fill = broker.market(side, abs(pos), price, ts, "signal")
-                log("Close", f"{side.upper()} {abs(pos):g} contracts @ {fill:,.2f}", "info")
+                log("Close", f"{side.upper()} {abs(pos):g} contracts @ {fill:,.4f}", "info")
             manager.after_fill(action)
             continue
         direction = action[1]
@@ -143,12 +143,12 @@ def execute(broker, manager: PositionManager, actions: list[tuple], price: float
             continue
         side = "buy" if direction > 0 else "sell"
         fill = broker.market(side, n, price, ts, "signal")
-        manager.after_fill(action)
+        manager.after_fill(action, fill)
         label = "Open" if action[0] == "open" else f"Add #{manager.entries}"
-        log(label, f"{'LONG' if direction > 0 else 'SHORT'} {n:g} contracts @ {fill:,.2f}", "success")
+        log(label, f"{'LONG' if direction > 0 else 'SHORT'} {n:g} contracts @ {fill:,.4f}", "success")
 
 
-def protect(broker, manager: PositionManager, close: float, log=lambda *a: None) -> None:
+def protect(broker, manager, close: float, log=lambda *a: None) -> None:
     """Place or update the stop/TP for whatever position is open now."""
     pos = broker.position()
     if not pos["contracts"]:
@@ -156,4 +156,4 @@ def protect(broker, manager: PositionManager, close: float, log=lambda *a: None)
         return
     stop, tp = manager.protection(pos["contracts"], pos["entry"], close)
     if broker.set_protection(pos["contracts"], stop, tp):
-        log("Stop", f"Stop {stop:,.2f} · take-profit {tp:,.2f}", "info")
+        log("Stop", f"Stop {stop:,.4f}" + (f" · take-profit {tp:,.4f}" if tp else ""), "info")

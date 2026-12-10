@@ -279,11 +279,11 @@
                     ['Signal data', s.data_symbol],
                     ['Trades', s.trade_symbol],
                     ['Size', s.sizing],
-                    ['Entries in position', s.entries + ' of 6'],
+                    ['Entries in position', s.entries + ' of ' + s.max_entries],
                     ['Shorts', s.allow_shorts ? 'Allowed' : 'Off'],
                     ['Daily loss limit', usd(s.max_daily_loss)],
                     ['Last candle', sig ? sig.candle + ' · close ' + usd(sig.close) + (sig.volume_spike ? ' · volume spike' : '') : 'waiting for first candle'],
-                    ['EMA 50', sig ? usd(sig.ema) : '--'],
+                    ['Trend EMA', sig ? usd(sig.ema) : '--'],
                 ];
                 if (s.last_error) rows.push(['Last error', s.last_error]);
                 document.querySelector('#bot-details tbody').innerHTML =
