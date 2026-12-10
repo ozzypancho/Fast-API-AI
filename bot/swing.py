@@ -11,7 +11,11 @@ Idea (long side; shorts are the mirror image):
   4. Protection: one stop for the whole position, the highest of
        - SL% below the average price (hard cap on the loss),
        - just under the latest retest low (raised after every retest),
-       - an ATR trailing stop under the best close (lets big swings run).
+       - an ATR trailing stop under the best close (lets big swings run),
+       - once the position has been added to, or is BE_AT% in profit: at least the
+         average price + GREEN%, so only the first entry can ever lose money.
+     Each add is sized so the new average stays below the raised stop, which is
+     what keeps the whole position in profit at its stop.
   5. Exit: stop hit, trend regime breaks (close through the slow EMA), or an
      opposite entry signal (flip).
 """
@@ -45,6 +49,8 @@ class SwingParams:
     stop_buffer: float = 0.01   # stop sits this far under the retest low
     trail_atr: float = 6.0      # ATR trailing stop under the best close (0 = off)
     max_entries: int = 5        # first entry + up to 4 retest adds
+    be_at: float = 0.15         # lock the stop into profit once this far in profit (0 = off)
+    green: float = 0.005        # locked stop sits this far past the average price (covers fees)
 
 
 class SwingRetest(Strategy):
@@ -89,7 +95,7 @@ class SwingRetest(Strategy):
 class SwingManager:
     """Position state for SwingRetest. Same interface as decide.PositionManager."""
 
-    FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best")
+    FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked")
 
     def __init__(self, p: SwingParams, state: dict | None = None):
         self.p = p
@@ -101,16 +107,36 @@ class SwingManager:
         self.pb_low = s.get("pb_low")  # deepest pullback since that peak
         self.stop = s.get("stop")      # structure stop (retest lows)
         self.best = s.get("best")      # best close in the trade (for the ATR trail)
+        self.first_qty = s.get("first_qty")  # size of the first entry (adds scale from it)
+        self.locked = s.get("locked", False)  # stop is locked in profit
         self.atr = s.get("atr")
+
+    @property
+    def initial_sl(self) -> float:
+        return self.p.sl
 
     def to_state(self) -> dict:
         return {k: getattr(self, k) for k in self.FIELDS} | {"atr": self.atr}
 
     def _reset(self, d: int = 0) -> None:
         self.dir, self.entries = d, (1 if d else 0)
-        self.ref = self.peak = self.pb_low = self.stop = self.best = None
+        self.ref = self.peak = self.pb_low = self.stop = self.best = self.first_qty = None
+        self.locked = False
 
-    def on_bar(self, bar: dict, contracts: float, allow_shorts: bool = True) -> list[tuple]:
+    def _add_limit(self, contracts: float, avg: float | None, stop: float, close: float) -> float | None:
+        """Largest add that keeps the new average price on the profit side of the stop.
+        Position Q at average A, add q at price P: new average (QA + qP) / (Q + q)
+        must stay at or below the target T (just under the stop), so q <= Q (T - A) / (P - T)."""
+        if not avg or not contracts:
+            return None
+        q = abs(contracts)
+        if contracts > 0:
+            t, px = stop * (1 - self.p.green), close * 1.003  # allow for slippage to the next open
+            return q * (t - avg) / (px - t) if (t > avg and px > t) else 0.0
+        t, px = stop * (1 + self.p.green), close * 0.997
+        return q * (avg - t) / (t - px) if (avg > t and t > px) else 0.0
+
+    def on_bar(self, bar: dict, contracts: float, allow_shorts: bool = True, avg: float | None = None) -> list[tuple]:
         p = self.p
         d = (contracts > 0) - (contracts < 0)
         if d != self.dir:
@@ -144,7 +170,9 @@ class SwingManager:
                 self.stop = max(self.stop or 0, self.pb_low * (1 - p.stop_buffer))
                 self.ref, self.peak, self.pb_low = close, hi, None
                 if self.entries < p.max_entries:
-                    return [("add", 1)]
+                    limit = self._add_limit(contracts, avg, self.stop, close)
+                    if limit is None or limit > 0:
+                        return [("add", 1, limit)]
         else:
             self.best = close if self.best is None else min(self.best, close)
             if self.peak is None or lo <= self.peak:
@@ -160,16 +188,19 @@ class SwingManager:
                 self.stop = min(self.stop or float("inf"), self.pb_low * (1 + p.stop_buffer))
                 self.ref, self.peak, self.pb_low = close, lo, None
                 if self.entries < p.max_entries:
-                    return [("add", -1)]
+                    limit = self._add_limit(contracts, avg, self.stop, close)
+                    if limit is None or limit > 0:
+                        return [("add", -1, limit)]
         return []
 
-    def after_fill(self, action: tuple, fill: float | None = None) -> None:
+    def after_fill(self, action: tuple, fill: float | None = None, qty: float | None = None) -> None:
         if action[0] == "open":
             self._reset(action[1])
-            self.ref = fill
+            self.ref, self.first_qty = fill, qty
         elif action[0] == "add":
             self.entries += 1
             self.ref = fill
+            self.locked = True
         elif action[0] == "close":
             self._reset(0)
 
@@ -177,16 +208,23 @@ class SwingManager:
         if not contracts or not avg:
             return None, None
         p = self.p
-        if contracts > 0:
+        long = contracts > 0
+        if p.be_at and (close / avg - 1 if long else 1 - close / avg) >= p.be_at:
+            self.locked = True
+        if long:
             stops = [avg * (1 - p.sl)]
             if self.stop:
                 stops.append(self.stop)
             if p.trail_atr and self.best and self.atr:
                 stops.append(self.best - p.trail_atr * self.atr)
+            if self.locked:
+                stops.append(avg * (1 + p.green))
             return min(max(stops), close * 0.999), None
         stops = [avg * (1 + p.sl)]
         if self.stop:
             stops.append(self.stop)
         if p.trail_atr and self.best and self.atr:
             stops.append(self.best + p.trail_atr * self.atr)
+        if self.locked:
+            stops.append(avg * (1 - p.green))
         return max(min(stops), close * 1.001), None

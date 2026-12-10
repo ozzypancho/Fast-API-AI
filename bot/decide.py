@@ -46,7 +46,7 @@ class PositionManager:
             self.dir = d
         return d
 
-    def on_bar(self, bar: dict, contracts: float, allow_shorts: bool = True) -> list[tuple]:
+    def on_bar(self, bar: dict, contracts: float, allow_shorts: bool = True, avg: float | None = None) -> list[tuple]:
         r = self.risk
         d = self._sync(contracts)
         close = bar["close"]
@@ -82,7 +82,13 @@ class PositionManager:
                 actions.append(("add", -1))
         return actions
 
-    def after_fill(self, action: tuple, fill: float | None = None) -> None:
+    @property
+    def initial_sl(self) -> float:
+        return self.risk.sl
+
+    first_qty = None  # Pine sizing: every entry uses the normal size
+
+    def after_fill(self, action: tuple, fill: float | None = None, qty: float | None = None) -> None:
         if action[0] == "open":
             self.dir, self.entries, self.bars, self.be_hit = action[1], 1, 0, False
             self.hi = self.lo = None
@@ -110,16 +116,30 @@ class PositionManager:
         return stop, avg * (1 - r.tp)
 
 
-def entry_size(cfg: Settings, equity: float, price: float, current: float, integer: bool) -> float:
-    """Contracts for one entry, capped so the whole position stays within max_contracts."""
-    if cfg.sizing == "pct_equity":
-        n = cfg.pct_equity / 100 * cfg.leverage * equity / (price * cfg.contract_size)
+def entry_size(cfg: Settings, equity: float, price: float, current: float, integer: bool,
+               action: tuple = ("open", 1), manager=None) -> float:
+    """Contracts for one entry or add.
+
+    Caps, in order: the add's own limit from the manager (keeps the position in
+    profit at its stop), MAX_LEVERAGE x equity in total notional, MAX_CONTRACTS.
+    """
+    cs = cfg.contract_size
+    first = getattr(manager, "first_qty", None)
+    if action[0] == "add" and first:
+        n = first * cfg.add_mult
+    elif cfg.sizing == "pct_equity":
+        n = cfg.pct_equity / 100 * cfg.leverage * equity / (price * cs)
     elif cfg.sizing == "usd":
-        n = cfg.order_usd / (price * cfg.contract_size)
+        n = cfg.order_usd / (price * cs)
+    elif cfg.sizing == "risk":
+        sl = getattr(manager, "initial_sl", None) or 0.10
+        n = cfg.risk_pct / 100 * equity / (price * sl * cs)
     else:
         n = float(cfg.contracts)
-    n = min(n, cfg.max_contracts - abs(current))
-    return math.floor(n) if integer else max(n, 0.0)
+    if len(action) > 2 and action[2] is not None:
+        n = min(n, action[2])
+    n = min(n, cfg.max_leverage * equity / (price * cs) - abs(current), cfg.max_contracts - abs(current))
+    return math.floor(n + 1e-9) if integer else max(n, 0.0)
 
 
 def execute(broker, manager, actions: list[tuple], price: float, cfg: Settings,
@@ -136,14 +156,14 @@ def execute(broker, manager, actions: list[tuple], price: float, cfg: Settings,
             manager.after_fill(action)
             continue
         direction = action[1]
-        n = entry_size(cfg, broker.equity(), price, pos, integer)
+        n = entry_size(cfg, broker.equity(), price, pos, integer, action, manager)
         if n <= 0:
-            log("Skip", f"{action[0]} {'long' if direction > 0 else 'short'}: size rounds to 0 "
-                        f"or MAX_CONTRACTS={cfg.max_contracts} reached", "error")
+            log("Skip", f"{action[0]} {'long' if direction > 0 else 'short'}: size rounds to 0 contracts "
+                        f"(profit-lock limit, MAX_LEVERAGE or MAX_CONTRACTS)", "info")
             continue
         side = "buy" if direction > 0 else "sell"
         fill = broker.market(side, n, price, ts, "signal")
-        manager.after_fill(action, fill)
+        manager.after_fill(action, fill, n)
         label = "Open" if action[0] == "open" else f"Add #{manager.entries}"
         log(label, f"{'LONG' if direction > 0 else 'SHORT'} {n:g} contracts @ {fill:,.4f}", "success")
 

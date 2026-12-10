@@ -21,10 +21,12 @@ from .decide import execute, protect
 from .strategy import get_strategy
 
 
-def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None) -> dict:
+def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None, integer: bool | None = None) -> dict:
+    """integer: trade whole contracts like the live account (default unless sizing is pct_equity)."""
     strat = strategy or get_strategy(cfg.strategy)
     bars = strat.compute(df).to_dict("records")
     acct = PaperAccount(cfg)
+    acct.integer_contracts = (cfg.sizing != "pct_equity") if integer is None else integer
     mgr = strat.make_manager()
     equity_curve, entries = [], 0
     pending, prev_close = None, None
@@ -38,7 +40,8 @@ def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None) -> dict:
         acct.check_exits(bar)
         acct.mark(bar["close"])
         equity_curve.append(acct.equity())
-        actions = mgr.on_bar(bar, acct.position()["contracts"], cfg.allow_shorts)
+        pos = acct.position()
+        actions = mgr.on_bar(bar, pos["contracts"], cfg.allow_shorts, pos["entry"])
         protect(acct, mgr, bar["close"])
         pending = actions or None
         prev_close = bar["close"]
@@ -98,7 +101,7 @@ def main():
     cfg = replace(settings, strategy=a.strategy, timeframe=a.timeframe)
     if a.tv:
         cfg = replace(cfg, paper_starting_balance=100, sizing="pct_equity", pct_equity=2, leverage=1,
-                      max_contracts=1e9, fee_pct=0.0, slippage_pct=0.0)
+                      max_contracts=1e9, max_leverage=1e9, fee_pct=0.0, slippage_pct=0.0)
     if a.fee is not None:
         cfg = replace(cfg, fee_pct=a.fee)
     df = fetch_history(make_exchange(cfg), cfg.data_symbol, cfg.timeframe, a.days)

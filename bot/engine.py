@@ -27,6 +27,7 @@ class Engine:
             self.broker = CoinbaseFutures(cfg, make_exchange(cfg, with_keys=True), self.state.get("live"))
         else:
             self.broker = PaperAccount(cfg, self.state.get("paper"))
+            self.broker.integer_contracts = cfg.sizing != "pct_equity"  # trade like the live account
         self.manager = self.strategy.make_manager(self.state.get("manager"))
         self.task: asyncio.Task | None = None
         self.lock = asyncio.Lock()
@@ -148,7 +149,7 @@ class Engine:
             return
 
         sig = self.strategy.compute(df).iloc[-1].to_dict()
-        actions = self.manager.on_bar(sig, pos, self.cfg.allow_shorts)
+        actions = self.manager.on_bar(sig, pos, self.cfg.allow_shorts, self.broker.position()["entry"])
         if actions:
             execute(self.broker, self.manager, actions, price, self.cfg, last_ts, self.log)
         protect(self.broker, self.manager, price, self.log)

@@ -26,13 +26,20 @@ class Settings:
     #   "contracts":  fixed CONTRACTS per entry
     #   "pct_equity": PCT_EQUITY % of equity x LEVERAGE per entry (like the Pine script)
     #   "usd":        ORDER_USD notional per entry (like TradingView's "Default order size" in USDT)
+    #   "risk":       first entry sized so hitting its stop loses RISK_PCT % of equity
+    # Adds are ADD_MULT x the first entry, shrunk if needed so the whole position
+    # stays in profit at the raised stop (swing_retest).
     sizing: str = os.getenv("SIZING", "contracts")
-    contracts: int = int(os.getenv("CONTRACTS", "1"))
+    contracts: int = int(os.getenv("CONTRACTS", "3"))
     order_usd: float = float(os.getenv("ORDER_USD", "50"))
+    risk_pct: float = float(os.getenv("RISK_PCT", "3"))
+    add_mult: float = float(os.getenv("ADD_MULT", "1.0"))
+    # Total position notional never exceeds MAX_LEVERAGE x equity.
+    max_leverage: float = float(os.getenv("MAX_LEVERAGE", "3"))
     pct_equity: float = float(os.getenv("PCT_EQUITY", "2"))
     leverage: float = float(os.getenv("LEVERAGE", "1"))
     # Hard cap on the whole position, across all adds.
-    max_contracts: float = float(os.getenv("MAX_CONTRACTS", "5"))
+    max_contracts: float = float(os.getenv("MAX_CONTRACTS", "15"))
     allow_shorts: bool = _bool("ALLOW_SHORTS", True)
 
     # Stop the bot for the day if realized+unrealized loss since UTC midnight exceeds this (USD).

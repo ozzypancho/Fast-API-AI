@@ -131,7 +131,8 @@ def test_sizing_and_cap(cfg):
     assert entry_size(pct, 100, 50_000, 0, integer=False) == pytest.approx(0.004)
     assert entry_size(pct, 100, 50_000, 0, integer=True) == 0  # too small for a real contract
     usd = replace(cfg, sizing="usd", order_usd=1500, max_contracts=1e9)
-    assert entry_size(usd, 100, 50_000, 0, integer=True) == 3  # $1,500 / $500 per contract
+    assert entry_size(usd, 1000, 50_000, 0, integer=True) == 3  # $1,500 / $500 per contract
+    assert entry_size(usd, 100, 50_000, 0, integer=True) == 0  # 15x leverage: blocked by MAX_LEVERAGE
 
 
 def test_execute_skips_entry_that_rounds_to_zero(cfg):
@@ -237,23 +238,64 @@ def sbar(high, low, close, long_add=False, long_exit=False, long_entry=False, sh
             "long_exit": long_exit, "short_exit": False}
 
 
-def test_swing_adds_on_retests_and_raises_stop():
-    """0.70 entry -> 0.80 -> retest 0.73 -> add; 0.85 -> retest 0.80 -> add."""
-    m = SwingManager(SwingParams(run=0.10, pullback=0.05, trail_atr=0, sl=0.10))
+def test_swing_adds_on_retests_and_locks_profit():
+    """0.70 entry -> 0.80 -> retest 0.73 -> add; 0.85 -> retest 0.80 -> add.
+    After each add the stop is above the new average: the position can't lose."""
+    m = SwingManager(SwingParams(run=0.10, pullback=0.05, trail_atr=0, sl=0.10, be_at=0))
     assert m.on_bar(sbar(0.70, 0.69, 0.70, long_entry=True), 0) == [("open", 1)]
-    m.after_fill(("open", 1), 0.70)
-    assert m.on_bar(sbar(0.80, 0.74, 0.79), 1) == []          # run to 0.80
-    assert m.on_bar(sbar(0.77, 0.73, 0.74), 1) == []          # pullback to 0.73, no bounce yet
-    assert m.on_bar(sbar(0.76, 0.735, 0.755, long_add=True), 1) == [("add", 1)]
-    m.after_fill(("add", 1), 0.755)
-    assert m.stop == pytest.approx(0.73 * 0.99)               # stop under the retest low
-    assert m.on_bar(sbar(0.85, 0.80, 0.84), 1) == []          # run to 0.85 (12.6% above add)
-    assert m.on_bar(sbar(0.83, 0.80, 0.81), 1) == []          # retest 0.80, above last add
-    assert m.on_bar(sbar(0.83, 0.805, 0.825, long_add=True), 1) == [("add", 1)]
-    m.after_fill(("add", 1), 0.825)
-    assert m.entries == 3 and m.stop == pytest.approx(0.80 * 0.99)
-    stop, tp = m.protection(3, 0.76, 0.825)
-    assert stop == pytest.approx(0.792) and tp is None
+    m.after_fill(("open", 1), 0.70, 10)
+    assert m.protection(10, 0.70, 0.70)[0] == pytest.approx(0.63)   # first entry: 10% risk
+    assert m.on_bar(sbar(0.80, 0.74, 0.79), 10, avg=0.70) == []     # run to 0.80
+    assert m.on_bar(sbar(0.77, 0.73, 0.74), 10, avg=0.70) == []     # pullback to 0.73
+    act = m.on_bar(sbar(0.76, 0.735, 0.755, long_add=True), 10, avg=0.70)
+    assert act[0][:2] == ("add", 1)
+    limit = act[0][2]
+    assert 0 < limit < 10                    # add capped so average stays under the stop
+    q = min(10, limit)
+    m.after_fill(("add", 1), 0.757, q)
+    avg = (10 * 0.70 + q * 0.757) / (10 + q)
+    stop, _ = m.protection(10 + q, avg, 0.755)
+    assert stop == pytest.approx(0.73 * 0.99) and stop > avg     # in profit at the stop
+    assert m.on_bar(sbar(0.85, 0.80, 0.84), 10 + q, avg=avg) == []
+    assert m.on_bar(sbar(0.83, 0.80, 0.81), 10 + q, avg=avg) == []
+    act = m.on_bar(sbar(0.83, 0.805, 0.825, long_add=True), 10 + q, avg=avg)
+    assert act[0][:2] == ("add", 1) and m.entries == 2
+    assert m.stop == pytest.approx(0.80 * 0.99)
+
+
+def test_swing_locks_profit_after_add_even_if_retest_low_is_close():
+    m = SwingManager(SwingParams(trail_atr=0, be_at=0, green=0.005))
+    m.after_fill(("open", 1), 1.00, 4)
+    m.after_fill(("add", 1), 1.20, 1)
+    assert m.protection(5, 1.04, 1.20)[0] == pytest.approx(1.04 * 1.005)
+
+
+def test_swing_breakeven_lock_without_adds():
+    m = SwingManager(SwingParams(trail_atr=0, be_at=0.15))
+    m.after_fill(("open", -1), 1.00, 3)
+    assert m.protection(-3, 1.00, 0.90)[0] == pytest.approx(1.10)    # +10%: still 10% stop
+    assert m.protection(-3, 1.00, 0.84)[0] == pytest.approx(0.995)   # +16%: locked in profit
+    assert m.protection(-3, 1.00, 0.95)[0] == pytest.approx(0.995)   # stays locked
+
+
+def test_add_limit_math():
+    m = SwingManager(SwingParams(green=0.0))
+    # Q=10 at 0.70, stop 0.72, add near 0.76: q <= 10 * (0.72-0.70)/(0.76*1.003-0.72)
+    lim = m._add_limit(10, 0.70, 0.72, 0.76)
+    assert (10 * 0.70 + lim * 0.76 * 1.003) / (10 + lim) == pytest.approx(0.72)
+    assert m._add_limit(10, 0.73, 0.72, 0.76) == 0.0                 # already under water at stop
+
+
+def test_risk_sizing_and_leverage_cap(cfg):
+    from bot.swing import SwingManager as SM
+    m = SM(SwingParams(sl=0.10))
+    c = replace(cfg, sizing="risk", risk_pct=3, max_leverage=3, max_contracts=1e9)
+    # 3% of $10,000 at a 10% stop = $3,000 notional = 6 BTC contracts at $50k
+    assert entry_size(c, 10_000, 50_000, 0, True, ("open", 1), m) == 6
+    # leverage cap: 3x $10k = $30k = 60 contracts total
+    assert entry_size(replace(c, risk_pct=50), 10_000, 50_000, 0, True, ("open", 1), m) == 60
+    m.first_qty = 6
+    assert entry_size(c, 10_000, 50_000, 6, True, ("add", 1, 2.7), m) == 2   # profit-lock limit
 
 
 def test_swing_no_add_when_retest_breaks_below_last_entry():
@@ -274,7 +316,7 @@ def test_swing_trend_break_exits_and_flip():
 
 
 def test_swing_hard_stop_and_atr_trail():
-    m = SwingManager(SwingParams(sl=0.10, trail_atr=4))
+    m = SwingManager(SwingParams(sl=0.10, trail_atr=4, be_at=0))
     m.after_fill(("open", 1), 1.00)
     m.on_bar(sbar(1.01, 0.99, 1.00, atr=0.01), 1)
     assert m.protection(1, 1.00, 1.00)[0] == pytest.approx(0.96)  # 4 ATR trail beats 10% stop

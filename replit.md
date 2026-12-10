@@ -20,6 +20,9 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
   E.g. 0.70 entry -> 0.80 -> retest 0.73 -> add; 0.85 -> retest 0.80 -> add.
 - **Stop (one for the whole position):** the highest of 10% below average price,
   1% under the latest retest low, and 6 x ATR under the best close.
+- **Profit lock:** after the first add (or once the trade is +15%), the stop never sits
+  below the average price + 0.5%. Each add is sized so the new average stays under the
+  raised stop, so only the first entry can lose money (barring gaps through the stop).
 - **Exit:** stop, close back through the trend EMA, or an opposite entry (flip).
 - Defaults are a starting point; early backtests have small trade counts.
 
@@ -60,6 +63,8 @@ bot/broker.py        PaperAccount (paper + backtests) and CoinbaseFutures (live)
 bot/engine.py        live loop, state persistence, daily loss limit
 bot/backtest.py      backtester (CLI: python -m bot.backtest --days 365 [--tv])
 bot/data.py          Coinbase candles
+bot/swing.py         Swing Retest strategy + its position manager
+bot/research.py      big-swing study (CLI: python -m bot.research --symbol XRP/USD --swing 30)
 tests/test_bot.py    tests (python -m pytest tests)
 templates/, static/  dashboard UI
 ```
@@ -92,10 +97,13 @@ templates/, static/  dashboard UI
 | `DATA_SYMBOL` / `TRADE_SYMBOL` | `BTC/USD` / `BTC/USD:USD` | XRP: `XRP/USD` / `XRP/USD:USD` |
 | `CONTRACT_SIZE` | auto | coins per contract (BTC 0.01, XRP 500); checked against Coinbase live |
 | `SIZING` | `contracts` | `contracts` (fixed per entry), `pct_equity` (like Pine) or `usd` |
-| `CONTRACTS` | `1` | contracts per entry (0.01 BTC each) |
+| `CONTRACTS` | `3` | contracts for the first entry when `SIZING=contracts` |
 | `PCT_EQUITY` / `LEVERAGE` | `2` / `1` | per-entry size when `SIZING=pct_equity` |
 | `ORDER_USD` | `50` | per-entry notional when `SIZING=usd` |
-| `MAX_CONTRACTS` | `5` | hard cap on the whole position |
+| `RISK_PCT` | `3` | `SIZING=risk`: % of equity lost if the first entry hits its stop |
+| `ADD_MULT` | `1.0` | each add = this x the first entry (shrunk to keep the profit lock) |
+| `MAX_LEVERAGE` | `3` | total position notional never exceeds this x equity |
+| `MAX_CONTRACTS` | `15` | hard cap on the whole position |
 | `ALLOW_SHORTS` | `true` | allow short positions |
 | `MAX_DAILY_LOSS_USD` | `100` | daily loss limit |
 | `STOP_LIMIT_SLIPPAGE_PCT` | `0.5` | how far past the stop trigger the limit price sits |
