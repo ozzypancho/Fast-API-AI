@@ -72,6 +72,7 @@ class SwingParams:
     early_lookback: int = 12    # ... within this many candles (12 x 6h = 3 days)
     take_profit: float = 0.30   # take partial profit when the COIN is this far past the average price (0 = off)
     take_frac: float = 0.5      # ... selling this share of the position; the rest rides as a runner
+    tp_ladder: tuple = ()       # take profit in steps: ((coin gain, share of what's left), ...); replaces take_profit
     climax_tp: bool = False     # trim on big candles that make a new high (new low for shorts)
     climax_atr: float = 2.0     # ... candle body at least this many ATRs in the trade's direction
     climax_frac: float = 0.25   # ... selling this share of the position each time
@@ -138,7 +139,7 @@ class SwingManager:
     """Position state for SwingRetest. Same interface as decide.PositionManager."""
 
     FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked", "trend_seen",
-              "ladder_left", "tp_taken", "trimmed")
+              "ladder_left", "tp_taken", "trimmed", "tp_step")
 
     def __init__(self, p: SwingParams, state: dict | None = None):
         self.p = p
@@ -156,6 +157,7 @@ class SwingManager:
         self.ladder_left = s.get("ladder_left", 0)    # candles until unfilled ladder bids expire
         self.tp_taken = s.get("tp_taken", False)      # partial profit already taken
         self.trimmed = s.get("trimmed", 0)            # contracts sold on climax candles, not yet bought back
+        self.tp_step = s.get("tp_step", 1 if self.tp_taken else 0)  # profit-taking steps done
         self.atr = s.get("atr")
 
     @property
@@ -170,7 +172,7 @@ class SwingManager:
         self.ref = self.peak = self.pb_low = self.stop = self.best = self.first_qty = None
         self.locked = self.trend_seen = self.tp_taken = False
         self.ladder_left = 0
-        self.trimmed = 0
+        self.trimmed = self.tp_step = 0
 
     def _add_limit(self, contracts: float, avg: float | None, stop: float, close: float) -> float | None:
         """Largest add that keeps the new average price on the profit side of the stop.
@@ -197,11 +199,14 @@ class SwingManager:
                     pre, self.first_qty = [("cancel_ladder",)], abs(contracts)
         actions = self._decide(bar, contracts, allow_shorts, avg)
         p = self.p
-        if (p.take_profit and not self.tp_taken and d and d == self.dir and avg
+        levels = p.tp_ladder or (((p.take_profit, p.take_frac),) if p.take_profit else ())
+        if (self.tp_step < len(levels) and d and d == self.dir and avg
                 and not any(a[0] in ("close", "open") for a in actions)
-                and (bar["close"] / avg - 1) * d >= p.take_profit):
+                and (bar["close"] / avg - 1) * d >= levels[self.tp_step][0]):
+            frac = levels[self.tp_step][1]
+            self.tp_step += 1
             self.tp_taken, self.locked = True, True
-            actions = [("reduce", p.take_frac)] + [a for a in actions if a[0] != "add"]
+            actions = [("reduce", frac)] + [a for a in actions if a[0] != "add"]
         elif p.climax_tp and d and d == self.dir and avg and self._climax(bar, d, avg) \
                 and not any(a[0] in ("close", "open") for a in actions):
             # Big candle to a new high: bank part of it, buy it back on the next retest.

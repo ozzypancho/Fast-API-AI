@@ -60,6 +60,10 @@ class PaperAccount:
             return None
         q = self.contracts * self.cfg.contract_size
         mm = self.cfg.maint_margin_pct / 100
+        if self.cfg.isolated_leverage:
+            # Isolated margin: only notional / leverage backs the position.
+            move = 1 / self.cfg.isolated_leverage - mm
+            return self.entry * (1 - move) if q > 0 else self.entry * (1 + move)
         p = (self.entry * q - self.balance) / (q - mm * abs(q))
         return p if p > 0 else None
 

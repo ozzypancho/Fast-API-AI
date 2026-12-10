@@ -525,3 +525,15 @@ def test_liquidation_when_leverage_too_high(cfg, d):
     lo = 100_000 * (1 - d * 0.12)
     assert acct.check_exits({"ts": 1, "open": 100_000, "high": max(100_000, lo), "low": min(100_000, lo), "close": lo}) == "liquidation"
     assert acct.contracts == 0 and acct.balance < 1000 * 0.5   # lost about 60% of the account
+
+
+def test_tp_ladder_steps_and_isolated_liquidation(cfg):
+    m = SwingManager(SwingParams(trail_atr=0, max_entries=1, tp_ladder=((0.08, 1/3), (0.16, 1/2))))
+    m.after_fill(("open", 1), 1.00, 9)
+    assert m.on_bar(sbar(1.09, 1.08, 1.09), 9, avg=1.00) == [("reduce", 1/3)] and m.locked
+    assert m.on_bar(sbar(1.10, 1.09, 1.10), 6, avg=1.00) == []
+    assert m.on_bar(sbar(1.17, 1.16, 1.17), 6, avg=1.00) == [("reduce", 1/2)]
+    assert m.on_bar(sbar(1.30, 1.25, 1.30), 3, avg=1.00) == []      # the rest trails
+    acct = PaperAccount(replace(cfg, isolated_leverage=5, maint_margin_pct=10))
+    acct.market("buy", 1, 100.0)
+    assert acct.liquidation_price() == pytest.approx(90.0)
