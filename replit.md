@@ -192,3 +192,13 @@ chosen on 2019-22 and checked on 2023-26: none of 48 settings made money out of 
 (0 of 12 coins profitable with the in-sample best). Without a stop and with maker fees it
 was still negative in 2023-26. Kept for reference; not run as a bot. Other 1h ideas screened
 (RSI(2) dips, 24h breakouts, US-open breakouts, BTC-leads-XRP) did not beat ~0.16% costs either.
+
+## Research notes: resting "wick catcher" orders (tested and rejected)
+Idea: since flush bounces happen inside the hour, place limit orders ahead of time and let the
+wick fill them. Levels tested: 3% / 5% from price, 24h / 72h swing lows/highs, and estimated
+liquidation clusters (volume-weighted entries x 10/25/50/100x leverage). Simulated on 5-minute
+candles (Dec 2024 - Dec 2026, XRP BTC ETH SOL DOGE LINK) with maker entries, 2-4% stops, 2-4% targets.
+- Swing-low/high and liquidation-cluster levels lost money even in the best-case fill ordering:
+  when price reaches those obvious levels it usually keeps going.
+- Bids 5% away were slightly positive per trade (+0.07% to +0.18% worst case), only 3-4 of 6 coins
+  profitable, roughly break-even at 1% risk per trade. Too thin to trade.
