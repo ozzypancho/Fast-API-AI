@@ -31,3 +31,5 @@ uv.lock
 .dashboard_password
 .bot_state.json
 .bot_state.json.tmp
+.bot_state_tp.json
+.bot_state_tp.json.tmp

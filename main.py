@@ -18,29 +18,38 @@ import pyotp
 from qrcode.main import QRCode
 
 from bot.backtest import run_backtest
-from bot.config import settings
+from bot.config import bot_profiles, settings
 from bot.data import fetch_history
 from bot.engine import Engine
 
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 TOTP_SECRET = os.getenv("TOTP_SECRET", "")
 
-engine: Engine | None = None
+BOTS = bot_profiles(settings)
+BOT_LABELS = {"swing": "Swing (hold + add)", "tp": "Take-profit (5x)"}
+engines: dict[str, Engine] = {}
+
+
+def get_engine(bot: str) -> Engine:
+    if bot not in engines:
+        raise HTTPException(status_code=404, detail=f"Unknown bot '{bot}'")
+    return engines[bot]
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global engine
-    engine = Engine(settings, log=add_log)
-    if settings.live and not (settings.api_key and settings.api_secret):
-        add_log("Bot", "BOT_MODE=live but Coinbase API keys are missing; not starting", "error")
-    elif settings.autostart:
-        engine.start()
+    for name, cfg in BOTS.items():
+        eng = engines[name] = Engine(cfg, log=add_log, label="" if name == "swing" else name.upper())
+        if cfg.live and not (cfg.api_key and cfg.api_secret):
+            add_log("Bot", "BOT_MODE=live but Coinbase API keys are missing; not starting", "error")
+        elif cfg.autostart:
+            eng.start()
     yield
-    await engine.stop()
+    for eng in engines.values():
+        await eng.stop()
 
 
-app = FastAPI(title="BTC Trading Bot", lifespan=lifespan)
+app = FastAPI(title="Crypto Swing Bot", lifespan=lifespan)
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
@@ -207,30 +216,40 @@ def require_session(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
-@app.get("/api/bot/status")
-async def api_bot_status(request: Request):
+@app.get("/api/bots")
+async def api_bots(request: Request):
     require_session(request)
-    return JSONResponse(engine.status())
+    return JSONResponse({"bots": [{"id": k, "label": BOT_LABELS.get(k, k), "mode": e.cfg.mode, "running": e.running}
+                                  for k, e in engines.items()]})
+
+
+@app.get("/api/bot/status")
+async def api_bot_status(request: Request, bot: str = "swing"):
+    require_session(request)
+    return JSONResponse(get_engine(bot).status())
 
 
 @app.post("/api/bot/start")
-async def api_bot_start(request: Request):
+async def api_bot_start(request: Request, bot: str = "swing"):
+    engine = get_engine(bot)
     require_session(request)
-    if settings.live and not (settings.api_key and settings.api_secret):
+    if engine.cfg.live and not (engine.cfg.api_key and engine.cfg.api_secret):
         return JSONResponse({"status": "error", "message": "Coinbase API keys not configured"}, status_code=400)
     engine.start()
     return JSONResponse({"status": "success", "message": "Bot started"})
 
 
 @app.post("/api/bot/stop")
-async def api_bot_stop(request: Request):
+async def api_bot_stop(request: Request, bot: str = "swing"):
+    engine = get_engine(bot)
     require_session(request)
     await engine.stop()
     return JSONResponse({"status": "success", "message": "Bot stopped (position left open)"})
 
 
 @app.post("/api/bot/flatten")
-async def api_bot_flatten(request: Request):
+async def api_bot_flatten(request: Request, bot: str = "swing"):
+    engine = get_engine(bot)
     require_session(request)
     try:
         await engine.flatten()
@@ -241,7 +260,8 @@ async def api_bot_flatten(request: Request):
 
 
 @app.post("/api/bot/resume")
-async def api_bot_resume(request: Request):
+async def api_bot_resume(request: Request, bot: str = "swing"):
+    engine = get_engine(bot)
     require_session(request)
     async with engine.lock:
         await asyncio.to_thread(engine.resume)
@@ -249,17 +269,19 @@ async def api_bot_resume(request: Request):
 
 
 @app.get("/api/balance")
-async def api_balance(request: Request):
+async def api_balance(request: Request, bot: str = "swing"):
+    engine = get_engine(bot)
     require_session(request)
     try:
         equity = await asyncio.to_thread(engine.broker.equity)
     except Exception as e:
         return JSONResponse({"error": str(e)})
-    return JSONResponse({"equity": round(equity, 2), "mode": settings.mode})
+    return JSONResponse({"equity": round(equity, 2), "mode": engine.cfg.mode})
 
 
 @app.get("/api/positions")
-async def api_positions(request: Request):
+async def api_positions(request: Request, bot: str = "swing"):
+    engine = get_engine(bot)
     require_session(request)
     try:
         pos = await asyncio.to_thread(engine.broker.position)
@@ -268,10 +290,10 @@ async def api_positions(request: Request):
     positions = []
     if pos["contracts"]:
         positions.append({
-            "symbol": settings.trade_symbol,
+            "symbol": engine.cfg.trade_symbol,
             "side": "Long" if pos["contracts"] > 0 else "Short",
             "contracts": abs(pos["contracts"]),
-            "btc": abs(pos["contracts"]) * settings.contract_size,
+            "btc": abs(pos["contracts"]) * engine.cfg.contract_size,
             "entry": pos["entry"],
             "upnl": pos["upnl"],
             "stop": getattr(engine.broker, "stop", None),
@@ -281,10 +303,11 @@ async def api_positions(request: Request):
 
 
 @app.get("/api/backtest")
-async def api_backtest(request: Request, days: int = 180):
+async def api_backtest(request: Request, days: int = 180, bot: str = "swing"):
     require_session(request)
+    engine = get_engine(bot)
     days = max(7, min(days, 1095))
-    cfg = replace(settings)
+    cfg = replace(engine.cfg)
     try:
         df = await asyncio.to_thread(fetch_history, engine.data_ex, cfg.data_symbol, cfg.timeframe, days)
         result = await asyncio.to_thread(run_backtest, df, cfg)

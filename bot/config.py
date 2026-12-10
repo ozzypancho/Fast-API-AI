@@ -1,6 +1,6 @@
 """Bot settings, read from environment variables (Replit Secrets)."""
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -27,6 +27,8 @@ class Settings:
     ladder: bool = _bool("LADDER", False)
     ladder_levels: int = int(os.getenv("LADDER_LEVELS", "4"))
     swing_stop: float = float(os.getenv("SWING_STOP_PCT", "8")) / 100  # swing strategy: max loss from average price
+    tp_stop: float = float(os.getenv("TP_STOP_PCT", "8")) / 100        # take-profit strategy stop
+    tp_bot: bool = _bool("TP_BOT", True)                               # run the take-profit strategy alongside (paper)
     ladder_depth: float = float(os.getenv("LADDER_DEPTH_PCT", "6")) / 100
 
     # Size of EACH entry (the strategy can add up to 6 times):
@@ -100,3 +102,16 @@ class Settings:
 
 
 settings = Settings()
+
+
+def bot_profiles(base: "Settings") -> dict:
+    """The bots this app runs, each with its own settings and paper account.
+    "swing" is the main bot (paper or live per BOT_MODE). "tp" is the take-profit
+    strategy: always paper for now, because Coinbase keeps one net position per coin
+    and two strategies trading XRP live would cancel each other out."""
+    bots = {"swing": base}
+    if base.tp_bot:
+        root, ext = os.path.splitext(base.state_file)
+        bots["tp"] = replace(base, strategy="swing_tp", mode="paper", state_file=f"{root}_tp{ext or '.json'}",
+                             isolated_leverage=5, maint_margin_pct=10, max_leverage=5)
+    return bots

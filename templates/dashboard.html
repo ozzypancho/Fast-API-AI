@@ -46,6 +46,7 @@
         <div class="dashboard-header">
             <h1>Trading Dashboard</h1>
             <p>The strategy runs here on every closed candle and trades Coinbase directly</p>
+            <div id="bot-tabs" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;"></div>
         </div>
 
         <div class="stats-grid">
@@ -252,16 +253,36 @@
             return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
         }
 
+        let currentBot = localStorage.getItem('bot') || 'swing';
+        const q = (url) => url + (url.includes('?') ? '&' : '?') + 'bot=' + encodeURIComponent(currentBot);
+
+        async function loadBots() {
+            try {
+                const data = await (await fetch('/api/bots')).json();
+                if (!data.bots.some(b => b.id === currentBot)) currentBot = data.bots[0].id;
+                document.getElementById('bot-tabs').innerHTML = data.bots.length < 2 ? '' : data.bots.map(b =>
+                    `<button class="btn ${b.id === currentBot ? 'btn-primary' : 'btn-outline'}" onclick="selectBot('${esc(b.id)}')">`
+                    + `${esc(b.label)} · ${esc(b.mode.toUpperCase())}${b.running ? '' : ' (stopped)'}</button>`).join('');
+            } catch (e) {}
+        }
+
+        function selectBot(id) {
+            currentBot = id; localStorage.setItem('bot', id);
+            document.getElementById('bt-result').innerHTML = '';
+            loadBots(); fetchBalance(); fetchPositions(); fetchStatus();
+        }
+
         document.addEventListener('DOMContentLoaded', function() {
+            loadBots();
             fetchBalance();
             fetchPositions();
             fetchStatus();
-            setInterval(() => { fetchStatus(); fetchPositions(); fetchBalance(); refreshLogs(); }, 30000);
+            setInterval(() => { loadBots(); fetchStatus(); fetchPositions(); fetchBalance(); refreshLogs(); }, 30000);
         });
 
         async function fetchBalance() {
             try {
-                const data = await (await fetch('/api/balance')).json();
+                const data = await (await fetch(q('/api/balance'))).json();
                 document.getElementById('account-balance').textContent = data.error ? 'Not connected' : usd(data.equity);
             } catch (e) {
                 document.getElementById('account-balance').textContent = 'Error';
@@ -270,7 +291,7 @@
 
         async function fetchStatus() {
             try {
-                const s = await (await fetch('/api/bot/status')).json();
+                const s = await (await fetch(q('/api/bot/status'))).json();
                 document.getElementById('bot-status').textContent =
                     s.killed ? 'Kill switch (no new trades)' : s.halted_today ? 'Halted (loss limit)' : (s.running ? 'Running' : 'Stopped');
                 document.getElementById('resume-btn').style.display = s.killed ? '' : 'none';
@@ -315,7 +336,7 @@
             const container = document.getElementById('positions-container');
             const countEl = document.getElementById('position-count');
             try {
-                const data = await (await fetch('/api/positions')).json();
+                const data = await (await fetch(q('/api/positions'))).json();
                 if (data.error) {
                     countEl.textContent = '--';
                     container.innerHTML = `<div class="empty-state"><p>${esc(data.error)}</p></div>`;
@@ -349,12 +370,12 @@
 
         async function botAction(action) {
             try {
-                const data = await (await fetch('/api/bot/' + action, { method: 'POST' })).json();
+                const data = await (await fetch(q('/api/bot/' + action), { method: 'POST' })).json();
                 showBotMessage(data.status === 'success', data.message);
             } catch (e) {
                 showBotMessage(false, 'Request failed');
             }
-            fetchStatus(); refreshLogs();
+            fetchStatus(); refreshLogs(); loadBots();
         }
 
         async function flatten() {
@@ -374,7 +395,7 @@
             btn.disabled = true;
             out.innerHTML = '<p class="empty-state">Running backtest…</p>';
             try {
-                const data = await (await fetch('/api/backtest?days=' + days)).json();
+                const data = await (await fetch(q('/api/backtest?days=' + days))).json();
                 if (data.status !== 'success') throw new Error(data.message || 'Backtest failed');
                 const r = data.result;
                 const rows = [

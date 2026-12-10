@@ -537,3 +537,14 @@ def test_tp_ladder_steps_and_isolated_liquidation(cfg):
     acct = PaperAccount(replace(cfg, isolated_leverage=5, maint_margin_pct=10))
     acct.market("buy", 1, 100.0)
     assert acct.liquidation_price() == pytest.approx(90.0)
+
+
+def test_take_profit_bot_profile_is_paper_and_separate(cfg):
+    from bot.config import bot_profiles
+    bots = bot_profiles(replace(cfg, mode="live", tp_bot=True))
+    assert bots["swing"].mode == "live" and bots["tp"].mode == "paper"
+    assert bots["tp"].strategy == "swing_tp" and bots["tp"].state_file != bots["swing"].state_file
+    assert bots["tp"].isolated_leverage == 5
+    assert "tp" not in bot_profiles(replace(cfg, tp_bot=False))
+    s = get_strategy("swing_tp")
+    assert s.name == "swing_tp" and s.p.max_entries == 1 and s.p.tp_ladder[0][0] == pytest.approx(0.08)

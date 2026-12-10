@@ -165,7 +165,15 @@ duplicate orders. Run a single process (no extra uvicorn workers).
 4. Add Coinbase keys, set `BOT_MODE=live`, `CONTRACTS=1`, and watch the first trades,
    including that the stop order appears on Coinbase.
 
-## Research notes: higher-leverage "take profits" strategy (next to build)
+## Strategy: Take-profit (`swing_tp`, second bot, paper only)
+Runs next to the swing bot in the same app with its own $5,000 paper account; switch
+between them with the buttons at the top of the dashboard. Same entry signals, one entry,
+no adds, 8% stop (`TP_STOP_PCT`) at 5x isolated margin, sells 1/3 at +8% and half the
+rest at +16%, then the stop goes to break-even and the last third rides the ATR trail.
+`TP_BOT=false` turns it off. It stays paper-only: Coinbase keeps one net position per
+coin, so two strategies can't both trade XRP live in one account.
+
+### Research notes
 Separate strategy from Swing Retest: one entry, no adds, bank profit in steps.
 Backtests (XRP/BTC 6h, 2019-2026, fees + funding, isolated margin, stop at 80% of the way to liquidation):
 - XRP, 5x, 8% stop, 5% risk, sell 1/3 at +8%, 1/3 at +16%, trail the rest: +214%, worst drawdown -19%

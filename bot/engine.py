@@ -19,10 +19,14 @@ from .strategy import get_strategy
 
 
 class Engine:
-    def __init__(self, cfg: Settings, log=lambda action, details, status="info": None):
+    def __init__(self, cfg: Settings, log=lambda action, details, status="info": None, label: str = ""):
         self.cfg = cfg
-        self.telegram = Telegram(cfg.telegram_token, cfg.telegram_chat_id, prefix=f"[{cfg.mode.upper()} {cfg.data_symbol}] ")
-        self.log = wrap_log(log, self.telegram, lambda: describe(cached()))
+        self.label = label
+        tag = f"{label} " if label else ""
+        self.telegram = Telegram(cfg.telegram_token, cfg.telegram_chat_id,
+                                 prefix=f"[{tag}{cfg.mode.upper()} {cfg.data_symbol}] ")
+        base_log = (lambda a, d, st="info": log(a, f"[{label}] {d}", st)) if label else log
+        self.log = wrap_log(base_log, self.telegram, lambda: describe(cached()))
         self.strategy = get_strategy(cfg.strategy)
         self.state = self._load()
         self.data_ex = make_exchange(cfg)
@@ -232,7 +236,10 @@ class Engine:
         return {
             "running": self.running,
             "mode": self.cfg.mode,
-            "strategy": self.cfg.strategy + (f" ({self.cfg.entry_mode} entry"
+            "label": self.label,
+            "strategy": self.cfg.strategy + (f" ({self.cfg.entry_mode} entry, one entry, sells 1/3 at +8% and +16%, "
+                                             f"{self.cfg.tp_stop * 100:g}% stop, {self.cfg.isolated_leverage:g}x isolated)"
+                                             if self.cfg.strategy == "swing_tp" else "") + (f" ({self.cfg.entry_mode} entry"
                                              + (f", {self.cfg.ladder_levels}-bid ladder {self.cfg.ladder_depth * 100:g}% deep" if self.cfg.ladder else "")
                                              + ")" if self.cfg.strategy == "swing_retest" else ""),
             "timeframe": self.cfg.timeframe,
