@@ -14,7 +14,12 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
 ## Strategy: Swing Retest (default, `STRATEGY=swing_retest`, `TIMEFRAME=6h`)
 `bot/swing.py`. Few long-lasting trades that scale in on confirmed retests. Longs and shorts.
 - **Trend regime:** price above a rising EMA(100) for longs, below a falling one for shorts.
-- **Entry:** RSI(14) crosses 50 on a candle in the trend direction with volume > 1.5x average.
+- **Entry (`ENTRY_MODE`, default `early`):**
+  - `early`: volume-reversal right after RSI was stretched (below 35 / above 65 in the last
+    3 days): a candle with >= 2x average volume closing beyond the prior candle's high/low.
+    Catches swings sooner; the trend exit only applies once price crossed the trend EMA.
+  - `trend`: RSI(14) crosses 50 in the trend direction with volume > 1.5x average.
+  - `both`: either.
 - **Retest add (up to 4 adds):** after a 10% run from the last entry, a pullback of at least
   5% that holds above the last entry (higher low), then RSI turns back with volume.
   E.g. 0.70 entry -> 0.80 -> retest 0.73 -> add; 0.85 -> retest 0.80 -> add.
@@ -93,6 +98,7 @@ templates/, static/  dashboard UI
 |---|---|---|
 | `BOT_MODE` | `paper` | `paper` or `live` |
 | `STRATEGY` | `swing_retest` | `swing_retest` or `vol_reaction` |
+| `ENTRY_MODE` | `early` | swing_retest entry: `early`, `trend` or `both` |
 | `TIMEFRAME` | `6h` | candle size (Coinbase: 1m 5m 15m 30m 1h 2h 6h 1d) |
 | `DATA_SYMBOL` / `TRADE_SYMBOL` | `BTC/USD` / `BTC/USD:USD` | XRP: `XRP/USD` / `XRP/USD:USD` |
 | `CONTRACT_SIZE` | auto | coins per contract (BTC 0.01, XRP 500); checked against Coinbase live |

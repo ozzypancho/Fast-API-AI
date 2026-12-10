@@ -2,7 +2,13 @@
 
 Idea (long side; shorts are the mirror image):
   1. Trend regime: price above a slow EMA that is itself rising.
-  2. Entry: RSI crosses above 50 on a green candle with above-average volume.
+  2. Entry (ENTRY_MODE):
+       "trend": RSI crosses above 50 on a green candle with above-average volume.
+       "early": reversal right after RSI was stretched (< 35 in the last few days):
+                a green candle with >= 2x average volume that closes above the prior
+                candle's high. Doesn't wait for the trend, so it catches swings sooner
+                (past 30%+ XRP swings mostly started with a 2x volume spike).
+       "both":  either one.
   3. Retest add: after the trade runs up at least RUN% from the last entry, price
      pulls back at least PULLBACK% from the high but holds ABOVE the last entry
      (a higher low), then RSI turns back up with volume. Add to the position.
@@ -51,6 +57,10 @@ class SwingParams:
     max_entries: int = 5        # first entry + up to 4 retest adds
     be_at: float = 0.15         # lock the stop into profit once this far in profit (0 = off)
     green: float = 0.005        # locked stop sits this far past the average price (covers fees)
+    entry_mode: str = "early"   # "trend", "early" or "both"
+    early_vol_mult: float = 2.0 # volume spike for an early reversal entry
+    early_rsi: float = 35.0     # RSI must have been below this (above 100 - this for shorts)
+    early_lookback: int = 12    # ... within this many candles (12 x 6h = 3 days)
 
 
 class SwingRetest(Strategy):
@@ -72,8 +82,20 @@ class SwingRetest(Strategy):
         vol_avg = sma(v, p.vol_len)
         warm = out.index >= self.warmup
 
-        out["long_entry"] = warm & (c > trend) & rising & r_up & (c > o) & (v > vol_avg * p.vol_mult)
-        out["short_entry"] = warm & (c < trend) & falling & r_dn & (c < o) & (v > vol_avg * p.vol_mult)
+        trend_long = (c > trend) & rising & r_up & (c > o) & (v > vol_avg * p.vol_mult)
+        trend_short = (c < trend) & falling & r_dn & (c < o) & (v > vol_avg * p.vol_mult)
+        spike = v > vol_avg.shift(1) * p.early_vol_mult
+        early_long = (r.rolling(p.early_lookback).min() < p.early_rsi) & spike & (c > o) & (c > out["high"].shift(1))
+        early_short = ((r.rolling(p.early_lookback).max() > 100 - p.early_rsi) & spike & (c < o)
+                       & (c < out["low"].shift(1)))
+        if p.entry_mode == "early":
+            long_sig, short_sig = early_long, early_short
+        elif p.entry_mode == "both":
+            long_sig, short_sig = trend_long | early_long, trend_short | early_short
+        else:
+            long_sig, short_sig = trend_long, trend_short
+        out["long_entry"] = warm & long_sig
+        out["short_entry"] = warm & short_sig & ~long_sig
         out["long_add"] = r_up & (c > o) & (v > vol_avg * p.add_vol_mult)
         out["short_add"] = r_dn & (c < o) & (v > vol_avg * p.add_vol_mult)
         out["long_exit"] = c < trend
@@ -95,7 +117,7 @@ class SwingRetest(Strategy):
 class SwingManager:
     """Position state for SwingRetest. Same interface as decide.PositionManager."""
 
-    FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked")
+    FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked", "trend_seen")
 
     def __init__(self, p: SwingParams, state: dict | None = None):
         self.p = p
@@ -109,6 +131,7 @@ class SwingManager:
         self.best = s.get("best")      # best close in the trade (for the ATR trail)
         self.first_qty = s.get("first_qty")  # size of the first entry (adds scale from it)
         self.locked = s.get("locked", False)  # stop is locked in profit
+        self.trend_seen = s.get("trend_seen", False)  # price has been on the trend's side
         self.atr = s.get("atr")
 
     @property
@@ -121,7 +144,7 @@ class SwingManager:
     def _reset(self, d: int = 0) -> None:
         self.dir, self.entries = d, (1 if d else 0)
         self.ref = self.peak = self.pb_low = self.stop = self.best = self.first_qty = None
-        self.locked = False
+        self.locked = self.trend_seen = False
 
     def _add_limit(self, contracts: float, avg: float | None, stop: float, close: float) -> float | None:
         """Largest add that keeps the new average price on the profit side of the stop.
@@ -147,8 +170,10 @@ class SwingManager:
 
         if d == 0:
             if long_entry:
+                self._trend_at_entry = not bar["long_exit"]
                 return [("open", 1)]
             if short_entry:
+                self._trend_at_entry = not bar["short_exit"]
                 return [("open", -1)]
             return []
 
@@ -161,7 +186,10 @@ class SwingManager:
                 self.peak, self.pb_low = hi, None
             else:
                 self.pb_low = lo if self.pb_low is None else min(self.pb_low, lo)
-            if bar["long_exit"] or short_entry:
+            if not bar["long_exit"]:
+                self.trend_seen = True
+            # An early entry starts below the trend: the trend exit applies once price got above it.
+            if (bar["long_exit"] and self.trend_seen) or short_entry:
                 return [("close",)] + ([("open", -1)] if short_entry else [])
             retest = (self.peak >= self.ref * (1 + p.run) and self.pb_low is not None
                       and self.pb_low <= self.peak * (1 - p.pullback) and self.pb_low > self.ref
@@ -179,7 +207,9 @@ class SwingManager:
                 self.peak, self.pb_low = lo, None
             else:
                 self.pb_low = hi if self.pb_low is None else max(self.pb_low, hi)
-            if bar["short_exit"] or long_entry:
+            if not bar["short_exit"]:
+                self.trend_seen = True
+            if (bar["short_exit"] and self.trend_seen) or long_entry:
                 return [("close",)] + ([("open", 1)] if long_entry else [])
             retest = (self.peak <= self.ref * (1 - p.run) and self.pb_low is not None
                       and self.pb_low >= self.peak * (1 + p.pullback) and self.pb_low < self.ref
@@ -197,6 +227,7 @@ class SwingManager:
         if action[0] == "open":
             self._reset(action[1])
             self.ref, self.first_qty = fill, qty
+            self.trend_seen = getattr(self, "_trend_at_entry", True)
         elif action[0] == "add":
             self.entries += 1
             self.ref = fill

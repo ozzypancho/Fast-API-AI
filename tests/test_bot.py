@@ -340,3 +340,24 @@ def test_swing_backtest_and_no_lookahead(cfg):
 def test_contract_sizes():
     assert replace(Settings(), trade_symbol="XRP/USD:USD").contract_size == 500
     assert replace(Settings(), trade_symbol="BTC/USD:USD").contract_size == 0.01
+
+
+def test_early_entry_not_exited_by_trend_until_trend_seen():
+    m = SwingManager(SwingParams(entry_mode="early"))
+    assert m.on_bar(sbar(0.50, 0.48, 0.50, long_entry=True, long_exit=True), 0) == [("open", 1)]
+    m.after_fill(("open", 1), 0.50, 5)
+    # Still below the trend line right after an early entry: no trend exit.
+    assert m.on_bar(sbar(0.52, 0.49, 0.51, long_exit=True), 5, avg=0.50) == []
+    assert m.on_bar(sbar(0.58, 0.52, 0.57), 5, avg=0.50) == []        # crosses above trend
+    assert m.on_bar(sbar(0.57, 0.50, 0.51, long_exit=True), 5, avg=0.50) == [("close",)]
+
+
+def test_early_entry_signal_shape():
+    df = random_candles(1500, 5)
+    for mode in ("trend", "early", "both"):
+        out = SwingRetest(SwingParams(entry_mode=mode)).compute(df)
+        assert not (out["long_entry"] & out["short_entry"]).any()
+    t = SwingRetest(SwingParams(entry_mode="trend")).compute(df)
+    e = SwingRetest(SwingParams(entry_mode="early")).compute(df)
+    b = SwingRetest(SwingParams(entry_mode="both")).compute(df)
+    assert (b["long_entry"] == (t["long_entry"] | e["long_entry"])).all()

@@ -21,6 +21,8 @@ class Settings:
     timeframe: str = os.getenv("TIMEFRAME", "6h")
     # "swing_retest" (few long swing trades, adds on retests) or "vol_reaction" (the Pine port)
     strategy: str = os.getenv("STRATEGY", "swing_retest")
+    # swing_retest entry: "trend", "early" (volume reversal) or "both"
+    entry_mode: str = os.getenv("ENTRY_MODE", "early")
 
     # Size of EACH entry (the strategy can add up to 6 times):
     #   "contracts":  fixed CONTRACTS per entry
