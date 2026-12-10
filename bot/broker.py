@@ -6,6 +6,9 @@ Both expose the same methods so the engine does not care which one it drives:
     market(side, contracts, price) -> float   fill price
     set_protection(contracts, stop, tp) -> bool   place/replace stop + TP; True if changed
     cancel_stop()
+    place_limit(side, contracts, price)   resting bid/offer (entry ladder)
+    cancel_limits() -> int                cancel all resting entry orders; returns how many
+    open_limits() -> int                  how many entry orders are still resting
 """
 import time
 import uuid
@@ -29,10 +32,12 @@ class PaperAccount:
         self.tp = s.get("tp")
         self.trades = s.get("trades", [])
         self.last_price = s.get("last_price", 0.0)
+        self.limits = s.get("limits", [])  # resting entry orders: {"side", "contracts", "price"}
 
     def to_state(self) -> dict:
         return {"balance": self.balance, "contracts": self.contracts, "entry": self.entry,
-                "stop": self.stop, "tp": self.tp, "trades": self.trades[-500:], "last_price": self.last_price}
+                "stop": self.stop, "tp": self.tp, "trades": self.trades[-500:], "last_price": self.last_price,
+                "limits": self.limits}
 
     def _btc(self, contracts: int) -> float:
         return abs(contracts) * self.cfg.contract_size
@@ -54,9 +59,9 @@ class PaperAccount:
         self._fill(side, contracts, fill, ts, reason)
         return fill
 
-    def _fill(self, side: str, contracts: int, fill: float, ts, reason: str) -> None:
+    def _fill(self, side: str, contracts: int, fill: float, ts, reason: str, maker: bool = False) -> None:
         delta = contracts if side == "buy" else -contracts
-        fee = self._btc(contracts) * fill * self.cfg.fee_pct / 100
+        fee = self._btc(contracts) * fill * (self.cfg.maker_fee_pct if maker else self.cfg.fee_pct) / 100
         self.balance -= fee
         if self.contracts and (self.contracts > 0) != (delta > 0):
             # Reducing/closing: realize PnL on the closed part.
@@ -83,6 +88,31 @@ class PaperAccount:
 
     def cancel_stop(self) -> None:
         self.stop = self.tp = None
+
+    def place_limit(self, side: str, contracts: float, price: float) -> None:
+        self.limits.append({"side": side, "contracts": contracts, "price": price})
+
+    def cancel_limits(self) -> int:
+        n, self.limits = len(self.limits), []
+        return n
+
+    def open_limits(self) -> int:
+        return len(self.limits)
+
+    def check_limits(self, bar: dict) -> list[dict]:
+        """Fill resting entry orders the candle traded through (at the open if it gapped past)."""
+        filled = []
+        for o in list(self.limits):
+            if o["side"] == "buy" and bar["low"] <= o["price"]:
+                px = min(o["price"], bar["open"])
+            elif o["side"] == "sell" and bar["high"] >= o["price"]:
+                px = max(o["price"], bar["open"])
+            else:
+                continue
+            self._fill(o["side"], o["contracts"], px, bar["ts"], "ladder", maker=True)
+            self.limits.remove(o)
+            filled.append(o | {"fill": px})
+        return filled
 
     def check_exits(self, bar: dict) -> str | None:
         """Fill the stop or take-profit if this candle traded through it.
@@ -125,10 +155,39 @@ class CoinbaseFutures:
         self.stop = s.get("stop")
         self.stop_contracts = s.get("stop_contracts")
         self.tp = s.get("tp")
+        self.limit_ids = s.get("limit_ids", [])
 
     def to_state(self) -> dict:
         return {"stop_order_id": self.stop_order_id, "stop": self.stop,
-                "stop_contracts": self.stop_contracts, "tp": self.tp}
+                "stop_contracts": self.stop_contracts, "tp": self.tp, "limit_ids": self.limit_ids}
+
+    def place_limit(self, side: str, contracts: float, price: float) -> None:
+        order = self.ex.create_order(self.cfg.trade_symbol, "limit", side, int(contracts),
+                                     float(self.ex.price_to_precision(self.cfg.trade_symbol, price)),
+                                     params={"clientOrderId": f"ladder-{uuid.uuid4().hex[:20]}"})
+        self.limit_ids.append(order["id"])
+
+    def open_limits(self) -> int:
+        still = []
+        for oid in self.limit_ids:
+            try:
+                if self.ex.fetch_order(oid, self.cfg.trade_symbol).get("status") == "open":
+                    still.append(oid)
+            except Exception:
+                still.append(oid)  # unknown: keep tracking so it gets cancelled
+        self.limit_ids = still
+        return len(still)
+
+    def cancel_limits(self) -> int:
+        n = 0
+        for oid in self.limit_ids:
+            try:
+                self.ex.cancel_order(oid, self.cfg.trade_symbol)
+                n += 1
+            except Exception:
+                pass  # already filled or cancelled
+        self.limit_ids = []
+        return n
 
     def equity(self) -> float:
         res = self.ex.v3PrivateGetBrokerageCfmBalanceSummary()

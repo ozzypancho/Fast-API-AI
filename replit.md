@@ -29,6 +29,12 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
   below the average price + 0.5%. Each add is sized so the new average stays under the
   raised stop, so only the first entry can lose money (barring gaps through the stop).
 - **Exit:** stop, close back through the trend EMA, or an opposite entry (flip).
+- **Optional 1-2-4-8 ladder (`LADDER=on`, off by default):** the first entry becomes 4 bids
+  from the signal price down to `LADDER_DEPTH_PCT` (6%) below it, sized 1-2-4-8. The first
+  fills at market, the rest rest as limit orders for 2 days. One stop 10% past the signal
+  price covers them all; the ladder is sized so a full fill that hits the stop loses
+  `RISK_PCT`. Backtests: higher win rate but smaller profits on XRP (strong moves don't
+  dip, so only the small first bid fills); mixed on BTC.
 - Defaults are a starting point; early backtests have small trade counts.
 
 ## Strategy: Crypto Volume Reaction Algo v6.2 (ported from Pine, `STRATEGY=vol_reaction`)
@@ -99,6 +105,9 @@ templates/, static/  dashboard UI
 | `BOT_MODE` | `paper` | `paper` or `live` |
 | `STRATEGY` | `swing_retest` | `swing_retest` or `vol_reaction` |
 | `ENTRY_MODE` | `early` | swing_retest entry: `early`, `trend` or `both` |
+| `LADDER` | `off` | `on`: first entry as a 1-2-4-8 bid ladder |
+| `LADDER_LEVELS` / `LADDER_DEPTH_PCT` | `4` / `6` | number of bids / deepest bid below the signal |
+| `MAKER_FEE_PCT` | `0.03` | fee for filled ladder bids (paper + backtest) |
 | `TIMEFRAME` | `6h` | candle size (Coinbase: 1m 5m 15m 30m 1h 2h 6h 1d) |
 | `DATA_SYMBOL` / `TRADE_SYMBOL` | `XRP/USD` / `XRP/USD:USD` | BTC: `BTC/USD` / `BTC/USD:USD` |
 | `CONTRACT_SIZE` | auto | coins per contract (BTC 0.01, XRP 500); checked against Coinbase live |

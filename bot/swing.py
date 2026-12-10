@@ -22,6 +22,11 @@ Idea (long side; shorts are the mirror image):
          average price + GREEN%, so only the first entry can ever lose money.
      Each add is sized so the new average stays below the raised stop, which is
      what keeps the whole position in profit at its stop.
+  Optional ladder (LADDER=on): the first entry becomes bids at 0, 1/3, 2/3 and 3/3 of
+     LADDER_DEPTH past the signal price, sized 1-2-4-8. The first fills at market so
+     there is always some exposure; deeper bids only fill on a flush, which lowers the
+     average price. One stop SL% past the signal price covers them all, and the ladder
+     is sized so a full fill that hits the stop loses RISK_PCT. Unfilled bids expire.
   5. Exit: stop hit, trend regime breaks (close through the slow EMA), or an
      opposite entry signal (flip).
 """
@@ -61,6 +66,10 @@ class SwingParams:
     early_vol_mult: float = 2.0 # volume spike for an early reversal entry
     early_rsi: float = 35.0     # RSI must have been below this (above 100 - this for shorts)
     early_lookback: int = 12    # ... within this many candles (12 x 6h = 3 days)
+    ladder: bool = False        # build the first entry as a 1-2-4-8 bid ladder
+    ladder_levels: int = 4      # bids, sized 1, 2, 4, 8 ... (the first fills at market)
+    ladder_depth: float = 0.06  # deepest bid this far past the signal price
+    ladder_bars: int = 8        # unfilled bids are cancelled after this many candles (2 days)
 
 
 class SwingRetest(Strategy):
@@ -117,7 +126,8 @@ class SwingRetest(Strategy):
 class SwingManager:
     """Position state for SwingRetest. Same interface as decide.PositionManager."""
 
-    FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked", "trend_seen")
+    FIELDS = ("dir", "entries", "ref", "peak", "pb_low", "stop", "best", "first_qty", "locked", "trend_seen",
+              "ladder_left")
 
     def __init__(self, p: SwingParams, state: dict | None = None):
         self.p = p
@@ -132,6 +142,7 @@ class SwingManager:
         self.first_qty = s.get("first_qty")  # size of the first entry (adds scale from it)
         self.locked = s.get("locked", False)  # stop is locked in profit
         self.trend_seen = s.get("trend_seen", False)  # price has been on the trend's side
+        self.ladder_left = s.get("ladder_left", 0)    # candles until unfilled ladder bids expire
         self.atr = s.get("atr")
 
     @property
@@ -145,6 +156,7 @@ class SwingManager:
         self.dir, self.entries = d, (1 if d else 0)
         self.ref = self.peak = self.pb_low = self.stop = self.best = self.first_qty = None
         self.locked = self.trend_seen = False
+        self.ladder_left = 0
 
     def _add_limit(self, contracts: float, avg: float | None, stop: float, close: float) -> float | None:
         """Largest add that keeps the new average price on the profit side of the stop.
@@ -160,6 +172,31 @@ class SwingManager:
         return q * (avg - t) / (t - px) if (avg > t and t > px) else 0.0
 
     def on_bar(self, bar: dict, contracts: float, allow_shorts: bool = True, avg: float | None = None) -> list[tuple]:
+        d = (contracts > 0) - (contracts < 0)
+        pre = []
+        if self.ladder_left:
+            if d != self.dir:                       # stopped out while bids were resting
+                pre, self.ladder_left = [("cancel_ladder",)], 0
+            else:
+                self.ladder_left -= 1
+                if self.ladder_left == 0:           # bids expired: size adds from what filled
+                    pre, self.first_qty = [("cancel_ladder",)], abs(contracts)
+        actions = self._decide(bar, contracts, allow_shorts, avg)
+        if self.ladder_left and any(a[0] in ("close", "add") for a in actions):
+            pre.append(("cancel_ladder",))
+            self.ladder_left, self.first_qty = 0, abs(contracts)
+        if self.p.ladder:
+            actions = [self._ladder(a, bar["close"]) if a[0] == "open" else a for a in actions]
+        return pre + actions
+
+    def _ladder(self, action: tuple, close: float) -> tuple:
+        """("ladder", dir, [(price, weight), ...], stop) replacing a plain open."""
+        p, d = self.p, action[1]
+        n = max(p.ladder_levels, 1)
+        levels = [(close * (1 - d * p.ladder_depth * i / max(n - 1, 1)), 2 ** i) for i in range(n)]
+        return ("ladder", d, levels, close * (1 - d * p.sl))
+
+    def _decide(self, bar: dict, contracts: float, allow_shorts: bool, avg: float | None) -> list[tuple]:
         p = self.p
         d = (contracts > 0) - (contracts < 0)
         if d != self.dir:
@@ -224,10 +261,12 @@ class SwingManager:
         return []
 
     def after_fill(self, action: tuple, fill: float | None = None, qty: float | None = None) -> None:
-        if action[0] == "open":
+        if action[0] in ("open", "ladder"):
             self._reset(action[1])
             self.ref, self.first_qty = fill, qty
             self.trend_seen = getattr(self, "_trend_at_entry", True)
+            if action[0] == "ladder":
+                self.stop, self.ladder_left = action[3], self.p.ladder_bars
         elif action[0] == "add":
             self.entries += 1
             self.ref = fill

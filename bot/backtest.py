@@ -37,7 +37,9 @@ def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None, integer: bool |
             execute(acct, mgr, pending, bar["open"], cfg, bar["ts"])
             protect(acct, mgr, prev_close)
             pending = None
-        acct.check_exits(bar)
+        acct.check_limits(bar)
+        if acct.check_exits(bar):
+            acct.cancel_limits()
         acct.mark(bar["close"])
         equity_curve.append(acct.equity())
         pos = acct.position()

@@ -362,3 +362,71 @@ def test_early_entry_signal_shape():
     e = SwingRetest(SwingParams(entry_mode="early")).compute(df)
     b = SwingRetest(SwingParams(entry_mode="both")).compute(df)
     assert (b["long_entry"] == (t["long_entry"] | e["long_entry"])).all()
+
+
+# --- 1-2-4-8 ladder ------------------------------------------------------------
+
+def test_ladder_replaces_open_with_bids():
+    m = SwingManager(SwingParams(ladder=True, ladder_levels=4, ladder_depth=0.06, sl=0.10))
+    act = m.on_bar(sbar(1.00, 0.98, 1.00, long_entry=True), 0)
+    assert act[0][0] == "ladder" and act[0][1] == 1
+    prices = [px for px, _ in act[0][2]]
+    assert prices == pytest.approx([1.00, 0.98, 0.96, 0.94])
+    assert [w for _, w in act[0][2]] == [1, 2, 4, 8]
+    assert act[0][3] == pytest.approx(0.90)            # one stop below all bids
+    s = SwingManager(SwingParams(ladder=True))
+    short = s.on_bar(sbar(1.00, 0.98, 1.00, short_entry=True), 0)[0]
+    assert [px for px, _ in short[2]][-1] == pytest.approx(1.06) and short[3] == pytest.approx(1.10)
+
+
+def test_ladder_plan_risk_sizing(cfg):
+    from bot.decide import ladder_plan
+    levels = [(1.00, 1), (0.98, 2), (0.96, 4), (0.94, 8)]
+    c = replace(cfg, sizing="risk", risk_pct=3, max_leverage=100, max_contracts=1e9, trade_symbol="XRP/USD:USD")
+    sizes = ladder_plan(c, 10_000, levels, 0.90, 0, integer=False)
+    avg = sum(p * n for (p, _), n in zip(levels, sizes)) / sum(sizes)
+    # Full fill then stop: lose exactly 3% of $10,000
+    assert sum(sizes) * 500 * (avg - 0.90) == pytest.approx(300)
+    ints = ladder_plan(c, 10_000, levels, 0.90, 0, integer=True)
+    assert sum(ints) == math.floor(sum(sizes)) and ints[0] >= 1
+    assert ints == sorted(ints)                         # deeper bids are bigger
+
+
+def test_ladder_flow_in_paper_account(cfg):
+    c = replace(cfg, sizing="risk", risk_pct=3, max_leverage=100, max_contracts=1e9, trade_symbol="XRP/USD:USD",
+                paper_starting_balance=20_000)
+    acct = PaperAccount(c)
+    acct.integer_contracts = True
+    m = SwingManager(SwingParams(ladder=True, ladder_bars=2, trail_atr=0, be_at=0))
+    acts = m.on_bar(sbar(1.00, 0.98, 1.00, long_entry=True), 0)
+    execute(acct, m, acts, 1.00, c)
+    first = acct.contracts
+    assert first >= 1 and acct.open_limits() == 3 and m.stop == pytest.approx(0.90)
+    # A flush through two bids fills them at their prices (maker), lowering the average.
+    acct.check_limits({"ts": 1, "open": 0.99, "high": 0.99, "low": 0.955, "close": 0.97})
+    assert acct.open_limits() == 1 and acct.contracts > first and acct.entry < 1.0
+    # Expiry cancels the deepest bid and sizes future adds from what filled.
+    assert m.on_bar(sbar(0.99, 0.96, 0.98), acct.contracts) == []
+    acts = m.on_bar(sbar(0.99, 0.96, 0.98), acct.contracts)
+    assert acts == [("cancel_ladder",)] and m.first_qty == acct.contracts
+    execute(acct, m, acts, 0.98, c)
+    assert acct.open_limits() == 0
+
+
+def test_ladder_worst_case_loss_is_capped(cfg):
+    c = replace(cfg, sizing="risk", risk_pct=3, max_leverage=100, max_contracts=1e9, trade_symbol="XRP/USD:USD",
+                fee_pct=0, maker_fee_pct=0, slippage_pct=0)
+    acct = PaperAccount(c)
+    m = SwingManager(SwingParams(ladder=True, trail_atr=0, be_at=0))
+    execute(acct, m, m.on_bar(sbar(1.00, 0.98, 1.00, long_entry=True), 0), 1.00, c)
+    acct.check_limits({"ts": 1, "open": 0.99, "high": 0.99, "low": 0.93, "close": 0.93})  # every bid fills
+    stop, _ = m.protection(acct.contracts, acct.entry, 0.93)
+    acct.set_protection(acct.contracts, stop, None)
+    assert acct.check_exits({"ts": 2, "open": 0.92, "high": 0.92, "low": 0.85, "close": 0.86}) == "stop"
+    assert acct.balance == pytest.approx(1000 - 30, abs=0.01)   # 3% of $1,000
+
+
+def test_ladder_cancelled_when_stopped_out():
+    m = SwingManager(SwingParams(ladder=True))
+    m.after_fill(("ladder", 1, [(1.0, 1)], 0.9), 1.0, 1)
+    assert m.on_bar(sbar(0.95, 0.85, 0.88), 0)[0] == ("cancel_ladder",)

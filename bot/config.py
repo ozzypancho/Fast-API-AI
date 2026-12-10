@@ -23,6 +23,10 @@ class Settings:
     strategy: str = os.getenv("STRATEGY", "swing_retest")
     # swing_retest entry: "trend", "early" (volume reversal) or "both"
     entry_mode: str = os.getenv("ENTRY_MODE", "early")
+    # First entry as a 1-2-4-8 bid ladder (LADDER=on) instead of one market order.
+    ladder: bool = _bool("LADDER", False)
+    ladder_levels: int = int(os.getenv("LADDER_LEVELS", "4"))
+    ladder_depth: float = float(os.getenv("LADDER_DEPTH_PCT", "6")) / 100
 
     # Size of EACH entry (the strategy can add up to 6 times):
     #   "contracts":  fixed CONTRACTS per entry
@@ -51,6 +55,7 @@ class Settings:
 
     # Costs used by paper trading and backtests.
     fee_pct: float = float(os.getenv("FEE_PCT", "0.06"))
+    maker_fee_pct: float = float(os.getenv("MAKER_FEE_PCT", "0.03"))  # resting limit orders
     slippage_pct: float = float(os.getenv("SLIPPAGE_PCT", "0.02"))
     paper_starting_balance: float = float(os.getenv("PAPER_BALANCE", "5000"))
 

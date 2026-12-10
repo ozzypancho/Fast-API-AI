@@ -142,12 +142,69 @@ def entry_size(cfg: Settings, equity: float, price: float, current: float, integ
     return math.floor(n + 1e-9) if integer else max(n, 0.0)
 
 
+def ladder_plan(cfg: Settings, equity: float, levels: list[tuple], stop: float, current: float,
+                integer: bool, manager=None) -> list[float]:
+    """Contracts per ladder level, weights 1-2-4-8...
+
+    Total size: with SIZING=risk, a full fill that then hits the stop loses RISK_PCT of
+    equity (the full-fill average is the worst case). Other sizing modes treat their
+    normal entry size as the ladder total. Capped by MAX_LEVERAGE / MAX_CONTRACTS at the
+    full-fill average. With whole contracts the first level gets at least one."""
+    cs = cfg.contract_size
+    w = sum(wt for _, wt in levels)
+    avg = sum(px * wt for px, wt in levels) / w
+    if cfg.sizing == "risk":
+        total = cfg.risk_pct / 100 * equity / (abs(avg - stop) * cs)
+    else:
+        total = entry_size(cfg, equity, avg, current, False, ("open", 1), manager)
+    total = min(total, cfg.max_leverage * equity / (avg * cs) - abs(current), cfg.max_contracts - abs(current))
+    if total <= 0:
+        return [0.0] * len(levels)
+    raw = [total * wt / w for _, wt in levels]
+    if not integer:
+        return raw
+    n_total = math.floor(total + 1e-9)
+    if n_total < 1:
+        return [0] * len(levels)
+    out = [math.floor(x) for x in raw]
+    # Largest remainder for what's left, then make sure the market level gets one.
+    for i in sorted(range(len(raw)), key=lambda i: raw[i] - out[i], reverse=True)[: n_total - sum(out)]:
+        out[i] += 1
+    if out[0] == 0:
+        j = max(range(len(out)), key=lambda i: out[i])
+        out[j] -= 1
+        out[0] = 1
+    return out
+
+
 def execute(broker, manager, actions: list[tuple], price: float, cfg: Settings,
             ts: int | None = None, log=lambda *a: None) -> None:
     integer = getattr(broker, "integer_contracts", False)
     for action in actions:
         pos = broker.position()["contracts"]
+        if action[0] == "cancel_ladder":
+            if broker.cancel_limits():
+                log("Ladder", "Unfilled ladder bids cancelled", "info")
+            continue
+        if action[0] == "ladder":
+            direction, levels, stop = action[1], action[2], action[3]
+            sizes = ladder_plan(cfg, broker.equity(), levels, stop, pos, integer, manager)
+            if not sizes[0]:
+                log("Skip", "ladder: size rounds to 0 contracts (account too small, MAX_LEVERAGE "
+                            "or MAX_CONTRACTS)", "info")
+                continue
+            side = "buy" if direction > 0 else "sell"
+            fill = broker.market(side, sizes[0], price, ts, "signal")
+            for (px, _), n in zip(levels[1:], sizes[1:]):
+                if n > 0:
+                    broker.place_limit(side, n, px)
+            manager.after_fill(action, fill, sizes[0])
+            bids = ", ".join(f"{n:g} @ {px:,.4f}" for (px, _), n in zip(levels[1:], sizes[1:]) if n > 0)
+            log("Open", f"{'LONG' if direction > 0 else 'SHORT'} ladder: {sizes[0]:g} @ {fill:,.4f}"
+                        + (f", bids {bids}" if bids else "") + f", stop {stop:,.4f}", "success")
+            continue
         if action[0] == "close":
+            broker.cancel_limits()
             if pos:
                 side = "sell" if pos > 0 else "buy"
                 broker.cancel_stop()

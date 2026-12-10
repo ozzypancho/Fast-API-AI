@@ -124,13 +124,22 @@ class Engine:
         last = df.iloc[-1]
         last_ts = int(last["ts"])
         if last_ts <= self.state.get("last_ts", 0):
-            return  # this candle was already handled
+            # Between candles: keep the stop sized to the position (ladder bids may have
+            # filled) and drop resting bids if the position was stopped out.
+            if self.cfg.live:
+                if self.broker.position()["contracts"] == 0:
+                    self.broker.cancel_limits()
+                protect(self.broker, self.manager, float(last["close"]), self.log)
+                self._save()
+            return
 
         price = float(last["close"])
         new_bars = df[df["ts"] > self.state.get("last_ts", 0)].to_dict("records")
         if not self.cfg.live:
             # Paper: apply stop/take-profit for candles since the last check.
             for bar in new_bars:
+                for f in self.broker.check_limits(bar):
+                    self.log("Ladder", f"Paper bid filled: {f['contracts']:g} @ {f['fill']:,.4f}", "success")
                 hit = self.broker.check_exits(bar)
                 if hit:
                     self.manager.after_fill(("close",))
@@ -143,6 +152,7 @@ class Engine:
         pos = self.broker.position()["contracts"]
         if pos == 0:
             self.broker.cancel_stop()  # clear a stop left over from a stopped-out trade
+            self.broker.cancel_limits()
 
         if self._daily_loss_hit():
             if pos:
@@ -195,7 +205,9 @@ class Engine:
         return {
             "running": self.running,
             "mode": self.cfg.mode,
-            "strategy": self.cfg.strategy + (f" ({self.cfg.entry_mode} entry)" if self.cfg.strategy == "swing_retest" else ""),
+            "strategy": self.cfg.strategy + (f" ({self.cfg.entry_mode} entry"
+                                             + (f", {self.cfg.ladder_levels}-bid ladder {self.cfg.ladder_depth * 100:g}% deep" if self.cfg.ladder else "")
+                                             + ")" if self.cfg.strategy == "swing_retest" else ""),
             "timeframe": self.cfg.timeframe,
             "data_symbol": self.cfg.data_symbol,
             "trade_symbol": self.cfg.trade_symbol,
