@@ -114,6 +114,8 @@ def entry_size(cfg: Settings, equity: float, price: float, current: float, integ
     """Contracts for one entry, capped so the whole position stays within max_contracts."""
     if cfg.sizing == "pct_equity":
         n = cfg.pct_equity / 100 * cfg.leverage * equity / (price * cfg.contract_size)
+    elif cfg.sizing == "usd":
+        n = cfg.order_usd / (price * cfg.contract_size)
     else:
         n = float(cfg.contracts)
     n = min(n, cfg.max_contracts - abs(current))

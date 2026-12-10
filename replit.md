@@ -77,9 +77,10 @@ templates/, static/  dashboard UI
 | `BOT_MODE` | `paper` | `paper` or `live` |
 | `STRATEGY` | `vol_reaction` | strategy name in `bot/strategy.py` |
 | `TIMEFRAME` | `1h` | candle size |
-| `SIZING` | `contracts` | `contracts` (fixed per entry) or `pct_equity` (like Pine) |
+| `SIZING` | `contracts` | `contracts` (fixed per entry), `pct_equity` (like Pine) or `usd` |
 | `CONTRACTS` | `1` | contracts per entry (0.01 BTC each) |
 | `PCT_EQUITY` / `LEVERAGE` | `2` / `1` | per-entry size when `SIZING=pct_equity` |
+| `ORDER_USD` | `50` | per-entry notional when `SIZING=usd` |
 | `MAX_CONTRACTS` | `6` | hard cap on the whole position |
 | `ALLOW_SHORTS` | `true` | allow short positions |
 | `MAX_DAILY_LOSS_USD` | `100` | daily loss limit |

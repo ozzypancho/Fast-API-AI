@@ -129,6 +129,8 @@ def test_sizing_and_cap(cfg):
     # 2% of $100 at $50k = 0.00004 BTC = 0.004 contracts (fractional in paper/backtest)
     assert entry_size(pct, 100, 50_000, 0, integer=False) == pytest.approx(0.004)
     assert entry_size(pct, 100, 50_000, 0, integer=True) == 0  # too small for a real contract
+    usd = replace(cfg, sizing="usd", order_usd=1500, max_contracts=1e9)
+    assert entry_size(usd, 100, 50_000, 0, integer=True) == 3  # $1,500 / $500 per contract
 
 
 def test_execute_skips_entry_that_rounds_to_zero(cfg):

@@ -21,8 +21,10 @@ class Settings:
     # Size of EACH entry (the strategy can add up to 6 times):
     #   "contracts":  fixed CONTRACTS per entry
     #   "pct_equity": PCT_EQUITY % of equity x LEVERAGE per entry (like the Pine script)
+    #   "usd":        ORDER_USD notional per entry (like TradingView's "Default order size" in USDT)
     sizing: str = os.getenv("SIZING", "contracts")
     contracts: int = int(os.getenv("CONTRACTS", "1"))
+    order_usd: float = float(os.getenv("ORDER_USD", "50"))
     pct_equity: float = float(os.getenv("PCT_EQUITY", "2"))
     leverage: float = float(os.getenv("LEVERAGE", "1"))
     # Hard cap on the whole position, across all adds.
