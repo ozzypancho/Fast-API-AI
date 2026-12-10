@@ -29,3 +29,5 @@ ENV/
 .uv/
 uv.lock
 .dashboard_password
+.bot_state.json
+.bot_state.json.tmp

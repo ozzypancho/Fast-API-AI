@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Bybit Trading Bot - Dashboard</title>
+    <title>BTC Trading Bot - Dashboard</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -15,11 +15,14 @@
                 <path d="M2 17l10 5 10-5"/>
                 <path d="M2 12l10 5 10-5"/>
             </svg>
-            <span>Bybit Trading Bot</span>
+            <span>BTC Trading Bot</span>
         </div>
         <div class="nav-actions">
             <span class="status-badge {% if api_configured %}status-active{% else %}status-inactive{% endif %}">
                 {% if api_configured %}API Connected{% else %}API Not Configured{% endif %}
+            </span>
+            <span class="status-badge {% if mode == 'live' %}status-inactive{% else %}status-active{% endif %}">
+                {% if mode == 'live' %}LIVE TRADING{% else %}PAPER TRADING{% endif %}
             </span>
             <button class="btn btn-outline" onclick="openSettings()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -42,7 +45,7 @@
     <main class="dashboard-content">
         <div class="dashboard-header">
             <h1>Trading Dashboard</h1>
-            <p>Monitor your automated trading signals and orders</p>
+            <p>The strategy runs here on every closed candle and trades Coinbase directly</p>
         </div>
 
         <div class="stats-grid">
@@ -55,7 +58,7 @@
                 </div>
                 <div class="stat-info">
                     <span class="stat-label">Status</span>
-                    <span class="stat-value" id="bot-status">Active</span>
+                    <span class="stat-value" id="bot-status">--</span>
                 </div>
             </div>
 
@@ -92,8 +95,8 @@
                     </svg>
                 </div>
                 <div class="stat-info">
-                    <span class="stat-label">Signals Today</span>
-                    <span class="stat-value" id="signals-count">{{ logs|length }}</span>
+                    <span class="stat-label">Last Signal</span>
+                    <span class="stat-value" id="last-signal">--</span>
                 </div>
             </div>
         </div>
@@ -103,38 +106,21 @@
                 <div class="card-header">
                     <h2>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                            <circle cx="12" cy="12" r="10"/>
+                            <polygon points="10 8 16 12 10 16 10 8"/>
                         </svg>
-                        Send Test Signal
+                        Bot Control
                     </h2>
                 </div>
                 <div class="card-body">
-                    <div id="signal-error" class="alert alert-error" style="display: none;"></div>
-                    <div id="signal-success" class="alert alert-success" style="display: none;"></div>
-                    <div class="form-group">
-                        <label for="signal-symbol">Symbol</label>
-                        <input type="text" id="signal-symbol" value="BTCUSDT" placeholder="e.g., BTCUSDT">
+                    <div id="bot-error" class="alert alert-error" style="display: none;"></div>
+                    <div id="bot-success" class="alert alert-success" style="display: none;"></div>
+                    <table class="positions-table" id="bot-details"><tbody></tbody></table>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:16px;">
+                        <button class="btn btn-primary" onclick="botAction('start')">Start</button>
+                        <button class="btn btn-outline" onclick="botAction('stop')">Stop</button>
+                        <button class="btn btn-outline" onclick="flatten()">Close Position &amp; Stop</button>
                     </div>
-                    <div class="form-group">
-                        <label for="signal-side">Side</label>
-                        <select id="signal-side">
-                            <option value="buy">Buy</option>
-                            <option value="sell">Sell</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label for="signal-qty">Quantity</label>
-                        <input type="text" id="signal-qty" value="0.001" placeholder="e.g., 0.001">
-                    </div>
-                    <div class="form-group">
-                        <label for="signal-order-type">Order Type</label>
-                        <select id="signal-order-type">
-                            <option value="Market">Market</option>
-                            <option value="Limit">Limit</option>
-                        </select>
-                    </div>
-                    <button class="btn btn-primary" onclick="sendTestSignal()">Send Signal</button>
                 </div>
             </section>
 
@@ -177,7 +163,7 @@
                                     <line x1="12" y1="8" x2="12" y2="12"/>
                                     <line x1="12" y1="16" x2="12.01" y2="16"/>
                                 </svg>
-                                <p>No activity yet. Webhook signals will appear here.</p>
+                                <p>No activity yet. Bot actions will appear here.</p>
                             </div>
                         {% endif %}
                     </div>
@@ -214,98 +200,188 @@
                 </div>
             </div>
         </section>
+
+        <section class="card positions-card">
+            <div class="card-header">
+                <h2>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="20" x2="18" y2="10"/>
+                        <line x1="12" y1="20" x2="12" y2="4"/>
+                        <line x1="6" y1="20" x2="6" y2="14"/>
+                    </svg>
+                    Backtest
+                </h2>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <select id="bt-days">
+                        <option value="90">90 days</option>
+                        <option value="180" selected>180 days</option>
+                        <option value="365">1 year</option>
+                        <option value="730">2 years</option>
+                    </select>
+                    <button class="btn btn-sm" id="bt-run" onclick="runBacktest()">Run</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div id="bt-result"><p class="empty-state">Same strategy and rules as live trading, with fees and slippage.</p></div>
+            </div>
+        </section>
+
+        <section class="card positions-card">
+            <div class="card-header">
+                <h2>Paper Trades</h2>
+            </div>
+            <div class="card-body">
+                <div id="trades-container"><p class="empty-state">No closed trades yet.</p></div>
+            </div>
+        </section>
     </main>
 
     <footer class="dashboard-footer">
-        <p>Bybit Trading Bot - Webhook Automation System</p>
+        <p>BTC Trading Bot - Coinbase Advanced</p>
     </footer>
 
     <script>
+        function esc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+        function usd(v) {
+            if (v === null || v === undefined) return '--';
+            const n = Number(v);
+            return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        }
+
         document.addEventListener('DOMContentLoaded', function() {
             fetchBalance();
             fetchPositions();
+            fetchStatus();
+            setInterval(() => { fetchStatus(); fetchPositions(); fetchBalance(); refreshLogs(); }, 30000);
         });
 
         async function fetchBalance() {
             try {
-                const response = await fetch('/api/balance');
-                const data = await response.json();
-                if (data.result && data.result.list && data.result.list.length > 0) {
-                    const wallet = data.result.list[0];
-                    const equity = parseFloat(wallet.totalEquity || 0).toFixed(2);
-                    document.getElementById('account-balance').textContent = `$${equity}`;
-                } else if (data.error) {
-                    document.getElementById('account-balance').textContent = 'Not connected';
-                }
+                const data = await (await fetch('/api/balance')).json();
+                document.getElementById('account-balance').textContent = data.error ? 'Not connected' : usd(data.equity);
             } catch (e) {
                 document.getElementById('account-balance').textContent = 'Error';
             }
         }
 
-        async function fetchPositions() {
+        async function fetchStatus() {
             try {
-                const response = await fetch('/api/positions');
-                const data = await response.json();
-                const container = document.getElementById('positions-container');
-                const countEl = document.getElementById('position-count');
-
-                if (data.result && data.result.list) {
-                    const positions = data.result.list.filter(p => parseFloat(p.size) > 0);
-                    countEl.textContent = positions.length;
-
-                    if (positions.length === 0) {
-                        container.innerHTML = `
-                            <div class="empty-state">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-                                </svg>
-                                <p>No open positions</p>
-                            </div>
-                        `;
-                    } else {
-                        container.innerHTML = `
-                            <table class="positions-table">
-                                <thead>
-                                    <tr>
-                                        <th>Symbol</th>
-                                        <th>Side</th>
-                                        <th>Size</th>
-                                        <th>Entry Price</th>
-                                        <th>Unrealized PnL</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    ${positions.map(p => `
-                                        <tr>
-                                            <td><strong>${p.symbol}</strong></td>
-                                            <td class="${p.side === 'Buy' ? 'text-green' : 'text-red'}">${p.side}</td>
-                                            <td>${p.size}</td>
-                                            <td>$${parseFloat(p.avgPrice).toFixed(2)}</td>
-                                            <td class="${parseFloat(p.unrealisedPnl) >= 0 ? 'text-green' : 'text-red'}">
-                                                $${parseFloat(p.unrealisedPnl).toFixed(2)}
-                                            </td>
-                                        </tr>
-                                    `).join('')}
-                                </tbody>
-                            </table>
-                        `;
-                    }
-                } else if (data.error) {
-                    countEl.textContent = '--';
-                    container.innerHTML = `
-                        <div class="empty-state">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <circle cx="12" cy="12" r="10"/>
-                                <line x1="12" y1="8" x2="12" y2="12"/>
-                                <line x1="12" y1="16" x2="12.01" y2="16"/>
-                            </svg>
-                            <p>API not configured</p>
-                        </div>
-                    `;
-                }
+                const s = await (await fetch('/api/bot/status')).json();
+                document.getElementById('bot-status').textContent =
+                    s.halted_today ? 'Halted (loss limit)' : (s.running ? 'Running' : 'Stopped');
+                const sig = s.last_signal;
+                const label = {1: 'LONG', '-1': 'SHORT', 0: 'FLAT'};
+                document.getElementById('last-signal').textContent = sig ? label[sig.target] : '--';
+                const rows = [
+                    ['Mode', s.mode.toUpperCase()],
+                    ['Strategy', s.strategy + ' · ' + s.timeframe],
+                    ['Signal data', s.data_symbol],
+                    ['Trades', s.trade_symbol + ' · ' + s.contracts + ' contract(s)'],
+                    ['Shorts', s.allow_shorts ? 'Allowed' : 'Off'],
+                    ['Daily loss limit', usd(s.max_daily_loss)],
+                    ['Last candle', sig ? sig.candle + ' · close ' + usd(sig.close) : 'waiting for first candle'],
+                ];
+                if (s.last_error) rows.push(['Last error', s.last_error]);
+                document.querySelector('#bot-details tbody').innerHTML =
+                    rows.map(r => `<tr><td>${esc(r[0])}</td><td><strong>${esc(r[1])}</strong></td></tr>`).join('');
+                renderTrades(s.trades || []);
             } catch (e) {
-                document.getElementById('position-count').textContent = '--';
+                document.getElementById('bot-status').textContent = 'Error';
             }
+        }
+
+        function renderTrades(trades) {
+            const el = document.getElementById('trades-container');
+            if (!trades.length) { el.innerHTML = '<p class="empty-state">No closed trades yet.</p>'; return; }
+            el.innerHTML = `<table class="positions-table"><thead><tr><th>Time</th><th>Side</th><th>Entry</th><th>Exit</th><th>PnL</th><th>Exit reason</th></tr></thead><tbody>` +
+                trades.map(t => `<tr><td>${esc(new Date(t.ts).toLocaleString())}</td>
+                    <td class="${t.side === 'long' ? 'text-green' : 'text-red'}">${esc(t.side)}</td>
+                    <td>${usd(t.entry)}</td><td>${usd(t.exit)}</td>
+                    <td class="${t.pnl >= 0 ? 'text-green' : 'text-red'}">${usd(t.pnl)}</td><td>${esc(t.reason)}</td></tr>`).join('') +
+                '</tbody></table>';
+        }
+
+        async function fetchPositions() {
+            const container = document.getElementById('positions-container');
+            const countEl = document.getElementById('position-count');
+            try {
+                const data = await (await fetch('/api/positions')).json();
+                if (data.error) {
+                    countEl.textContent = '--';
+                    container.innerHTML = `<div class="empty-state"><p>${esc(data.error)}</p></div>`;
+                    return;
+                }
+                countEl.textContent = data.positions.length;
+                if (!data.positions.length) {
+                    container.innerHTML = '<div class="empty-state"><p>No open positions</p></div>';
+                    return;
+                }
+                container.innerHTML = `<table class="positions-table"><thead><tr>
+                    <th>Symbol</th><th>Side</th><th>Contracts</th><th>Entry</th><th>Stop</th><th>Unrealized PnL</th></tr></thead><tbody>` +
+                    data.positions.map(p => `<tr><td><strong>${esc(p.symbol)}</strong></td>
+                        <td class="${p.side === 'Long' ? 'text-green' : 'text-red'}">${esc(p.side)}</td>
+                        <td>${esc(p.contracts)} (${esc(p.btc.toFixed(2))} BTC)</td>
+                        <td>${usd(p.entry)}</td><td>${p.stop ? usd(p.stop) : 'on exchange'}</td>
+                        <td class="${p.upnl >= 0 ? 'text-green' : 'text-red'}">${usd(p.upnl)}</td></tr>`).join('') +
+                    '</tbody></table>';
+            } catch (e) {
+                countEl.textContent = '--';
+            }
+        }
+
+        function showBotMessage(ok, msg) {
+            const err = document.getElementById('bot-error'), suc = document.getElementById('bot-success');
+            err.style.display = suc.style.display = 'none';
+            const el = ok ? suc : err;
+            el.textContent = msg;
+            el.style.display = 'block';
+        }
+
+        async function botAction(action) {
+            try {
+                const data = await (await fetch('/api/bot/' + action, { method: 'POST' })).json();
+                showBotMessage(data.status === 'success', data.message);
+            } catch (e) {
+                showBotMessage(false, 'Request failed');
+            }
+            fetchStatus(); refreshLogs();
+        }
+
+        async function flatten() {
+            if (!confirm('Close the open position at market and stop the bot?')) return;
+            await botAction('flatten');
+            fetchPositions(); fetchBalance();
+        }
+
+        async function runBacktest() {
+            const btn = document.getElementById('bt-run'), out = document.getElementById('bt-result');
+            const days = document.getElementById('bt-days').value;
+            btn.disabled = true;
+            out.innerHTML = '<p class="empty-state">Running backtest…</p>';
+            try {
+                const data = await (await fetch('/api/backtest?days=' + days)).json();
+                if (data.status !== 'success') throw new Error(data.message || 'Backtest failed');
+                const r = data.result;
+                const rows = [
+                    ['Period', `${r.from} → ${r.to} (${r.candles} candles)`],
+                    ['Net PnL', `${usd(r.net_pnl)} (${r.return_pct}%)`],
+                    ['Buy & hold (same size)', usd(r.buy_hold_pnl)],
+                    ['Trades', `${r.trades} (${r.stopped_out} stopped out)`],
+                    ['Win rate', r.win_rate_pct + '%'],
+                    ['Profit factor', r.profit_factor ?? '--'],
+                    ['Average trade', usd(r.avg_trade)],
+                    ['Max drawdown', r.max_drawdown_pct + '%'],
+                    ['Starting balance', usd(r.starting_balance)],
+                ];
+                out.innerHTML = '<table class="positions-table"><tbody>' +
+                    rows.map(x => `<tr><td>${esc(x[0])}</td><td><strong>${esc(x[1])}</strong></td></tr>`).join('') +
+                    '</tbody></table>';
+            } catch (e) {
+                out.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+            }
+            btn.disabled = false;
         }
 
         async function refreshLogs() {
@@ -317,15 +393,14 @@
                 if (data.logs && data.logs.length > 0) {
                     container.innerHTML = data.logs.map(log => `
                         <div class="log-item log-${log.status}">
-                            <div class="log-time">${log.timestamp}</div>
+                            <div class="log-time">${esc(log.timestamp)}</div>
                             <div class="log-content">
-                                <span class="log-action">${log.action}</span>
-                                <span class="log-details">${log.details}</span>
+                                <span class="log-action">${esc(log.action)}</span>
+                                <span class="log-details">${esc(log.details)}</span>
                             </div>
                         </div>
                     `).join('');
-                    document.getElementById('signals-count').textContent = data.logs.length;
-                } else {
+                                    } else {
                     container.innerHTML = `
                         <div class="empty-state">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -333,7 +408,7 @@
                                 <line x1="12" y1="8" x2="12" y2="12"/>
                                 <line x1="12" y1="16" x2="12.01" y2="16"/>
                             </svg>
-                            <p>No activity yet. Webhook signals will appear here.</p>
+                            <p>No activity yet. Bot actions will appear here.</p>
                         </div>
                     `;
                 }
@@ -410,54 +485,6 @@
                 }
             } catch (e) {
                 errorEl.textContent = 'An error occurred. Please try again.';
-                errorEl.style.display = 'block';
-            }
-        }
-
-        async function sendTestSignal() {
-            const symbol = document.getElementById('signal-symbol').value;
-            const side = document.getElementById('signal-side').value;
-            const qty = document.getElementById('signal-qty').value;
-            const orderType = document.getElementById('signal-order-type').value;
-            const errorEl = document.getElementById('signal-error');
-            const successEl = document.getElementById('signal-success');
-            
-            errorEl.style.display = 'none';
-            successEl.style.display = 'none';
-            
-            if (!symbol || !qty) {
-                errorEl.textContent = 'Please fill in all fields';
-                errorEl.style.display = 'block';
-                return;
-            }
-            
-            try {
-                const response = await fetch('/api/send-signal', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        symbol: symbol,
-                        side: side,
-                        qty: qty,
-                        order_type: orderType
-                    })
-                });
-                
-                const data = await response.json();
-                
-                if (data.status === 'success') {
-                    successEl.textContent = data.message;
-                    successEl.style.display = 'block';
-                    setTimeout(() => {
-                        fetchLogs();
-                        fetchPositions();
-                    }, 500);
-                } else {
-                    errorEl.textContent = data.message || 'Failed to send signal';
-                    errorEl.style.display = 'block';
-                }
-            } catch (e) {
-                errorEl.textContent = 'An error occurred';
                 errorEl.style.display = 'block';
             }
         }

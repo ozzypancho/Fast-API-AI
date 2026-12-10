@@ -1,35 +1,49 @@
 import os
-import time
 import hmac
 import hashlib
 import json
 import base64
 import io
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime
-from typing import Optional
 
-from fastapi import FastAPI, Request, Form, HTTPException, Response
+from fastapi import FastAPI, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-import httpx
 import pyotp
-import qrcode
 from qrcode.main import QRCode
 
-app = FastAPI(title="Bybit Trading Bot")
+from bot.backtest import run_backtest
+from bot.config import settings
+from bot.data import fetch_history
+from bot.engine import Engine
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
-templates = Jinja2Templates(directory="templates")
-
-BYBIT_API_KEY = os.getenv("BYBIT_API_KEY", "")
-BYBIT_API_SECRET = os.getenv("BYBIT_API_SECRET", "")
-WEBHOOK_PASSWORD = os.getenv("WEBHOOK_PASSWORD", "")
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 TOTP_SECRET = os.getenv("TOTP_SECRET", "")
 
-BYBIT_BASE_URL = "https://api.bybit.com"
+engine: Engine | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global engine
+    engine = Engine(settings, log=add_log)
+    if settings.live and not (settings.api_key and settings.api_secret):
+        add_log("Bot", "BOT_MODE=live but Coinbase API keys are missing; not starting", "error")
+    elif settings.autostart:
+        engine.start()
+    yield
+    await engine.stop()
+
+
+app = FastAPI(title="BTC Trading Bot", lifespan=lifespan)
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
+templates = Jinja2Templates(directory="templates")
 
 webhook_logs = []
 MAX_LOGS = 50
@@ -59,15 +73,6 @@ def save_dashboard_password(password: str) -> None:
 
 
 DASHBOARD_PASSWORD = load_dashboard_password()
-
-
-def generate_bybit_signature(timestamp: str, api_key: str, recv_window: str, payload: str, secret: str) -> str:
-    sign_str = f"{timestamp}{api_key}{recv_window}{payload}"
-    return hmac.new(
-        secret.encode("utf-8"),
-        sign_str.encode("utf-8"),
-        hashlib.sha256
-    ).hexdigest()
 
 
 def get_session_token(password: str) -> str:
@@ -107,155 +112,13 @@ def is_secure_request(request: Request) -> bool:
     return forwarded_proto == "https"
 
 
-async def place_bybit_order(
-    symbol: str,
-    side: str,
-    qty: str,
-    order_type: str = "Market",
-    category: str = "linear"
-) -> dict:
-    if not BYBIT_API_KEY or not BYBIT_API_SECRET:
-        return {"error": "Bybit API credentials not configured"}
-
-    # Check current outbound IP
-    try:
-        ip_response = await httpx.AsyncClient().get("https://api.ipify.org", timeout=3.0)
-        current_ip = ip_response.text.strip()
-        print(f"DEBUG: Current outbound IP for Bybit request: {current_ip}")
-    except:
-        print("DEBUG: Could not determine outbound IP")
-
-    timestamp = str(int(time.time() * 1000))
-    recv_window = "5000"
-
-    order_params = {
-        "category": category,
-        "symbol": symbol,
-        "side": side,
-        "orderType": order_type,
-        "qty": qty,
-        "timeInForce": "GTC"
-    }
-
-    payload_json = json.dumps(order_params, separators=(',', ':'))
-    signature = generate_bybit_signature(timestamp, BYBIT_API_KEY, recv_window, payload_json, BYBIT_API_SECRET)
-    
-    print(f"DEBUG: Bybit order request - Symbol: {symbol}, Side: {side}, Qty: {qty}")
-    print(f"DEBUG: API Key (first 5 chars): {BYBIT_API_KEY[:5] if BYBIT_API_KEY else 'NOT SET'}")
-    print(f"DEBUG: Signature generated: {signature[:10]}...")
-
-    headers = {
-        "X-BAPI-API-KEY": BYBIT_API_KEY,
-        "X-BAPI-TIMESTAMP": timestamp,
-        "X-BAPI-RECV-WINDOW": recv_window,
-        "X-BAPI-SIGN": signature,
-        "Content-Type": "application/json"
-    }
-
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.post(
-                f"{BYBIT_BASE_URL}/v5/order/create",
-                headers=headers,
-                content=payload_json,
-                timeout=10.0
-            )
-            if response.status_code != 200:
-                error_msg = f"Bybit API error {response.status_code}"
-                try:
-                    error_data = response.json()
-                    if "retMsg" in error_data:
-                        error_msg = error_data.get("retMsg", error_msg)
-                    elif "message" in error_data:
-                        error_msg = error_data.get("message", error_msg)
-                except:
-                    # Log full response for debugging
-                    resp_text = response.text[:300]
-                    print(f"DEBUG: Non-JSON response from Bybit: {resp_text}")
-                    if "<!DOCTYPE" in resp_text or "html" in resp_text.lower():
-                        error_msg = f"Bybit returned HTML error {response.status_code} - likely IP restriction or authentication issue at gateway"
-                    else:
-                        error_msg = f"Bybit API error {response.status_code}: {resp_text}"
-                return {"error": error_msg}
-            return response.json()
-        except (httpx.RequestError, json.JSONDecodeError) as e:
-            return {"error": f"Request failed: {str(e)}"}
-
-
-async def get_wallet_balance(account_type: str = "UNIFIED") -> dict:
-    if not BYBIT_API_KEY or not BYBIT_API_SECRET:
-        return {"error": "Bybit API credentials not configured"}
-
-    timestamp = str(int(time.time() * 1000))
-    recv_window = "5000"
-
-    query_string = f"accountType={account_type}"
-    signature = generate_bybit_signature(timestamp, BYBIT_API_KEY, recv_window, query_string, BYBIT_API_SECRET)
-
-    headers = {
-        "X-BAPI-API-KEY": BYBIT_API_KEY,
-        "X-BAPI-TIMESTAMP": timestamp,
-        "X-BAPI-RECV-WINDOW": recv_window,
-        "X-BAPI-SIGN": signature
-    }
-
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.get(
-                f"{BYBIT_BASE_URL}/v5/account/wallet-balance?{query_string}",
-                headers=headers,
-                timeout=10.0
-            )
-            if response.status_code != 200:
-                return {"error": f"API error: {response.status_code}"}
-            return response.json()
-        except (httpx.RequestError, json.JSONDecodeError) as e:
-            return {"error": f"Request failed: {str(e)}"}
-
-
-async def get_positions(category: str = "linear", symbol: Optional[str] = None) -> dict:
-    if not BYBIT_API_KEY or not BYBIT_API_SECRET:
-        return {"error": "Bybit API credentials not configured"}
-
-    timestamp = str(int(time.time() * 1000))
-    recv_window = "5000"
-
-    query_params = {"category": category}
-    if symbol:
-        query_params["symbol"] = symbol
-
-    query_string = "&".join([f"{k}={v}" for k, v in sorted(query_params.items())])
-    signature = generate_bybit_signature(timestamp, BYBIT_API_KEY, recv_window, query_string, BYBIT_API_SECRET)
-
-    headers = {
-        "X-BAPI-API-KEY": BYBIT_API_KEY,
-        "X-BAPI-TIMESTAMP": timestamp,
-        "X-BAPI-RECV-WINDOW": recv_window,
-        "X-BAPI-SIGN": signature
-    }
-
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.get(
-                f"{BYBIT_BASE_URL}/v5/position/list?{query_string}",
-                headers=headers,
-                timeout=10.0
-            )
-            if response.status_code != 200:
-                return {"error": f"API error: {response.status_code}"}
-            return response.json()
-        except (httpx.RequestError, json.JSONDecodeError) as e:
-            return {"error": f"Request failed: {str(e)}"}
-
-
 @app.get("/", response_class=HTMLResponse)
 async def root(request: Request):
     if verify_session(request):
         return RedirectResponse(url="/dashboard", status_code=302)
     
     missing_config = not DASHBOARD_PASSWORD
-    return templates.TemplateResponse("login.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "login.html", {
         "error": "Dashboard password not configured. Set DASHBOARD_PASSWORD in secrets." if missing_config else None,
         "show_2fa": False
     })
@@ -264,24 +127,21 @@ async def root(request: Request):
 @app.post("/login")
 async def login(request: Request, password: str = Form(...), totp_code: str = Form(None)):
     if not DASHBOARD_PASSWORD:
-        return templates.TemplateResponse("login.html", {
-            "request": request,
+        return templates.TemplateResponse(request, "login.html", {
             "error": "Dashboard password not configured",
             "show_2fa": False
         })
     
     if not hmac.compare_digest(password, DASHBOARD_PASSWORD):
         add_log("Login", "Failed login attempt", "error")
-        return templates.TemplateResponse("login.html", {
-            "request": request,
+        return templates.TemplateResponse(request, "login.html", {
             "error": "Invalid password",
             "show_2fa": False
         })
     
     if TOTP_SECRET:
         if not totp_code:
-            return templates.TemplateResponse("login.html", {
-                "request": request,
+            return templates.TemplateResponse(request, "login.html", {
                 "error": None,
                 "show_2fa": True,
                 "password": password
@@ -290,8 +150,7 @@ async def login(request: Request, password: str = Form(...), totp_code: str = Fo
         totp = pyotp.TOTP(TOTP_SECRET)
         if not totp.verify(totp_code, valid_window=1):
             add_log("Login", "Invalid 2FA code", "error")
-            return templates.TemplateResponse("login.html", {
-                "request": request,
+            return templates.TemplateResponse(request, "login.html", {
                 "error": "Invalid 2FA code",
                 "show_2fa": True,
                 "password": password
@@ -324,115 +183,95 @@ async def dashboard(request: Request):
     if not verify_session(request):
         return RedirectResponse(url="/", status_code=302)
     
-    response = templates.TemplateResponse("dashboard.html", {
-        "request": request,
+    response = templates.TemplateResponse(request, "dashboard.html", {
         "logs": webhook_logs[:10],
-        "api_configured": bool(BYBIT_API_KEY and BYBIT_API_SECRET)
+        "api_configured": bool(settings.api_key and settings.api_secret),
+        "mode": settings.mode
     })
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return response
 
 
-@app.post("/tv-webhook")
-async def tradingview_webhook(request: Request):
-    try:
-        body = await request.json()
-    except json.JSONDecodeError:
-        add_log("Webhook", "Invalid JSON payload", "error")
-        raise HTTPException(status_code=400, detail="Invalid JSON")
-
-    password = body.get("password", "")
-    if not WEBHOOK_PASSWORD or not hmac.compare_digest(password, WEBHOOK_PASSWORD):
-        add_log("Webhook", "Unauthorized webhook attempt", "error")
-        raise HTTPException(status_code=401, detail="Unauthorized")
-
-    symbol = body.get("symbol", "BTCUSDT")
-    side = body.get("side", "").capitalize()
-    qty = body.get("qty", "0.001")
-    order_type = body.get("order_type", "Market")
-
-    if side not in ["Buy", "Sell"]:
-        add_log("Webhook", f"Invalid side: {side}", "error")
-        raise HTTPException(status_code=400, detail="Invalid side parameter")
-
-    add_log("Webhook", f"Received signal: {side} {qty} {symbol}", "info")
-
-    result = await place_bybit_order(
-        symbol=symbol,
-        side=side,
-        qty=str(qty),
-        order_type=order_type
-    )
-
-    if "error" in result:
-        add_log("Order", f"Failed: {result['error']}", "error")
-        return JSONResponse({"status": "error", "message": result["error"]})
-
-    ret_code = result.get("retCode", -1)
-    if ret_code == 0:
-        order_id = result.get("result", {}).get("orderId", "unknown")
-        add_log("Order", f"Success: {side} {qty} {symbol} (ID: {order_id})", "success")
-        return JSONResponse({"status": "success", "result": result})
-    else:
-        msg = result.get("retMsg", "Unknown error")
-        add_log("Order", f"Bybit error: {msg}", "error")
-        return JSONResponse({"status": "error", "message": msg})
-
-
-@app.post("/api/send-signal")
-async def send_test_signal(request: Request):
+def require_session(request: Request) -> None:
     if not verify_session(request):
         raise HTTPException(status_code=401, detail="Unauthorized")
-    
+
+
+@app.get("/api/bot/status")
+async def api_bot_status(request: Request):
+    require_session(request)
+    return JSONResponse(engine.status())
+
+
+@app.post("/api/bot/start")
+async def api_bot_start(request: Request):
+    require_session(request)
+    if settings.live and not (settings.api_key and settings.api_secret):
+        return JSONResponse({"status": "error", "message": "Coinbase API keys not configured"}, status_code=400)
+    engine.start()
+    return JSONResponse({"status": "success", "message": "Bot started"})
+
+
+@app.post("/api/bot/stop")
+async def api_bot_stop(request: Request):
+    require_session(request)
+    await engine.stop()
+    return JSONResponse({"status": "success", "message": "Bot stopped (position left open)"})
+
+
+@app.post("/api/bot/flatten")
+async def api_bot_flatten(request: Request):
+    require_session(request)
     try:
-        body = await request.json()
-    except json.JSONDecodeError:
-        return JSONResponse({"status": "error", "message": "Invalid JSON"}, status_code=400)
-    
-    symbol = body.get("symbol", "BTCUSDT")
-    side = body.get("side", "").lower()
-    qty = body.get("qty", "0.001")
-    order_type = body.get("order_type", "Market")
-    
-    if side not in ["buy", "sell"]:
-        return JSONResponse({"status": "error", "message": "Invalid side (must be buy or sell)"}, status_code=400)
-    
-    result = await place_bybit_order(
-        symbol=symbol,
-        side=side.capitalize(),
-        qty=str(qty),
-        order_type=order_type
-    )
-    
-    if "error" in result:
-        add_log("Test Signal", f"Failed: {result['error']}", "error")
-        return JSONResponse({"status": "error", "message": result["error"]})
-    
-    ret_code = result.get("retCode", -1)
-    if ret_code == 0:
-        order_id = result.get("result", {}).get("orderId", "unknown")
-        add_log("Test Signal", f"Success: {side.upper()} {qty} {symbol} (ID: {order_id})", "success")
-        return JSONResponse({"status": "success", "message": f"Signal sent: {side.upper()} {qty} {symbol}"})
-    else:
-        msg = result.get("retMsg", "Unknown error")
-        add_log("Test Signal", f"Bybit error: {msg}", "error")
-        return JSONResponse({"status": "error", "message": msg})
+        await engine.flatten()
+    except Exception as e:
+        add_log("Error", f"Close position failed: {e}", "error")
+        return JSONResponse({"status": "error", "message": str(e)}, status_code=500)
+    return JSONResponse({"status": "success", "message": "Position closed and bot stopped"})
 
 
 @app.get("/api/balance")
 async def api_balance(request: Request):
-    if not verify_session(request):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    result = await get_wallet_balance()
-    return JSONResponse(result)
+    require_session(request)
+    try:
+        equity = await asyncio.to_thread(engine.broker.equity)
+    except Exception as e:
+        return JSONResponse({"error": str(e)})
+    return JSONResponse({"equity": round(equity, 2), "mode": settings.mode})
 
 
 @app.get("/api/positions")
 async def api_positions(request: Request):
-    if not verify_session(request):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    result = await get_positions()
-    return JSONResponse(result)
+    require_session(request)
+    try:
+        pos = await asyncio.to_thread(engine.broker.position)
+    except Exception as e:
+        return JSONResponse({"error": str(e)})
+    positions = []
+    if pos["contracts"]:
+        positions.append({
+            "symbol": settings.trade_symbol,
+            "side": "Long" if pos["contracts"] > 0 else "Short",
+            "contracts": abs(pos["contracts"]),
+            "btc": abs(pos["contracts"]) * settings.contract_size,
+            "entry": pos["entry"],
+            "upnl": pos["upnl"],
+            "stop": getattr(engine.broker, "stop", None),
+        })
+    return JSONResponse({"positions": positions})
+
+
+@app.get("/api/backtest")
+async def api_backtest(request: Request, days: int = 180):
+    require_session(request)
+    days = max(7, min(days, 1095))
+    cfg = replace(settings)
+    try:
+        df = await asyncio.to_thread(fetch_history, engine.data_ex, cfg.data_symbol, cfg.timeframe, days)
+        result = await asyncio.to_thread(run_backtest, df, cfg)
+    except Exception as e:
+        return JSONResponse({"status": "error", "message": str(e)}, status_code=500)
+    return JSONResponse({"status": "success", "result": result})
 
 
 @app.get("/api/logs")
@@ -498,7 +337,7 @@ async def setup_2fa(request: Request):
     global totp_setup_secret
     totp_setup_secret = pyotp.random_base32()
     totp = pyotp.TOTP(totp_setup_secret)
-    provisioning_uri = totp.provisioning_uri(name="Dashboard", issuer_name="Bybit Trading Bot")
+    provisioning_uri = totp.provisioning_uri(name="Dashboard", issuer_name="BTC Trading Bot")
     
     qr = QRCode(version=1, box_size=10, border=5)
     qr.add_data(provisioning_uri)

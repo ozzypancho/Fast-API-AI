@@ -16,10 +16,10 @@ author = "agent"
 
 [[workflows.workflow.tasks]]
 task = "workflow.run"
-args = "Bybit Trading Bot"
+args = "BTC Trading Bot"
 
 [[workflows.workflow]]
-name = "Bybit Trading Bot"
+name = "BTC Trading Bot"
 author = "agent"
 
 [[workflows.workflow.tasks]]
@@ -37,8 +37,7 @@ externalPort = 80
 [userenv]
 
 [userenv.shared]
-DASHBOARD_PASSWORD = "admin123"
 
 [deployment]
-deploymentTarget = "autoscale"
+deploymentTarget = "vm"
 run = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "5000"]

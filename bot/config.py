@@ -1,0 +1,54 @@
+"""Bot settings, read from environment variables (Replit Secrets)."""
+import os
+from dataclasses import dataclass
+
+
+def _bool(name: str, default: bool) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass
+class Settings:
+    # "paper" simulates fills locally; "live" sends real orders to Coinbase.
+    mode: str = os.getenv("BOT_MODE", "paper").lower()
+    # Candles the strategy reads (Coinbase spot BTC-USD, like the TradingView BTCUSD chart).
+    data_symbol: str = os.getenv("DATA_SYMBOL", "BTC/USD")
+    # What gets traded: Coinbase US perpetual-style BTC future (1 contract = 0.01 BTC).
+    trade_symbol: str = os.getenv("TRADE_SYMBOL", "BTC/USD:USD")
+    timeframe: str = os.getenv("TIMEFRAME", "1h")
+    strategy: str = os.getenv("STRATEGY", "ema_trend")
+
+    # Position size in contracts, and a hard cap the bot will never exceed.
+    contracts: int = int(os.getenv("CONTRACTS", "1"))
+    max_contracts: int = int(os.getenv("MAX_CONTRACTS", "2"))
+    allow_shorts: bool = _bool("ALLOW_SHORTS", True)
+
+    # Stop the bot for the day if realized+unrealized loss since UTC midnight exceeds this (USD).
+    max_daily_loss: float = float(os.getenv("MAX_DAILY_LOSS_USD", "100"))
+    # Stop orders are stop-limit on Coinbase; the limit sits this far past the trigger.
+    stop_limit_slippage_pct: float = float(os.getenv("STOP_LIMIT_SLIPPAGE_PCT", "0.5"))
+
+    # Costs used by paper trading and backtests.
+    fee_pct: float = float(os.getenv("FEE_PCT", "0.06"))
+    slippage_pct: float = float(os.getenv("SLIPPAGE_PCT", "0.02"))
+    paper_starting_balance: float = float(os.getenv("PAPER_BALANCE", "1000"))
+
+    # Start the trading loop automatically when the server boots.
+    autostart: bool = _bool("BOT_AUTOSTART", True)
+
+    api_key: str = os.getenv("COINBASE_API_KEY", "")
+    # CDP keys are an EC private key; Replit Secrets often store newlines as "\n".
+    api_secret: str = os.getenv("COINBASE_API_SECRET", "").replace("\\n", "\n")
+
+    state_file: str = os.getenv("BOT_STATE_FILE", ".bot_state.json")
+
+    @property
+    def live(self) -> bool:
+        return self.mode == "live"
+
+    @property
+    def contract_size(self) -> float:
+        return 0.01  # BTC per contract for Coinbase BIP/BIT futures
+
+
+settings = Settings()
