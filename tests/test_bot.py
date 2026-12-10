@@ -548,3 +548,12 @@ def test_take_profit_bot_profile_is_paper_and_separate(cfg):
     assert "tp" not in bot_profiles(replace(cfg, tp_bot=False))
     s = get_strategy("swing_tp")
     assert s.name == "swing_tp" and s.p.max_entries == 1 and s.p.tp_ladder[0][0] == pytest.approx(0.08)
+
+
+def test_reference_row_shape():
+    from bot.reference import _row
+    closes = [1.0 + 0.01 * i for i in range(130)]
+    df = to_frame([[i * HOUR, c, c * 1.01, c * 0.99, c, 10.0 + (i == 129) * 20] for i, c in enumerate(closes)])
+    r = _row(df, "1h")
+    assert r["trend"] == "Up" and r["rsi"] > 70 and r["volume_x"] == pytest.approx(3.0)
+    assert r["change_24h_pct"] == pytest.approx((closes[-1] / closes[-25] - 1) * 100, abs=0.01)

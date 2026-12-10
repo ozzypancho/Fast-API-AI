@@ -27,6 +27,7 @@ class Settings:
     ladder: bool = _bool("LADDER", False)
     ladder_levels: int = int(os.getenv("LADDER_LEVELS", "4"))
     swing_stop: float = float(os.getenv("SWING_STOP_PCT", "8")) / 100  # swing strategy: max loss from average price
+    ref_timeframes: tuple = tuple(t.strip() for t in os.getenv("REF_TIMEFRAMES", "15m,1h,6h,1d").split(",") if t.strip())  # dashboard reference only
     tp_stop: float = float(os.getenv("TP_STOP_PCT", "8")) / 100        # take-profit strategy stop
     tp_bot: bool = _bool("TP_BOT", True)                               # run the take-profit strategy alongside (paper)
     ladder_depth: float = float(os.getenv("LADDER_DEPTH_PCT", "6")) / 100

@@ -134,6 +134,7 @@ templates/, static/  dashboard UI
 | `MAX_DAILY_LOSS_USD` | `400` | daily loss limit |
 | `MAINT_MARGIN_PCT` / `LIQUIDATION_FEE_PCT` | `5` / `1` | paper + backtest liquidation model (cross margin: liquidated when equity falls to this % of notional) |
 | `SWING_STOP_PCT` | `8` | swing strategy stop distance from the average price |
+| `REF_TIMEFRAMES` | `15m,1h,6h,1d` | Market Reference card on the dashboard (info only, never traded on) |
 | `REQUIRE_LOGIN` | `false` | the dashboard needs a password only in live mode, or when this is `true` |
 | `BOT_NAME` | `Crypto Swing Bot` | name shown on the dashboard |
 | `MAX_DRAWDOWN_PCT` | `30` | kill switch: no new trades once equity is this far below its peak (exits still managed). Resume from the dashboard. `0` = off |

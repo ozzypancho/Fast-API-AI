@@ -177,6 +177,21 @@
             <div class="card-header">
                 <h2>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                    </svg>
+                    Market Reference (info only)
+                </h2>
+            </div>
+            <div class="card-body" style="overflow-x:auto;">
+                <div id="reference-container"><p class="empty-state">Loading after the first check…</p></div>
+                <p class="empty-state" style="margin-top:8px;">Context across timeframes. The bot only trades on its own candles.</p>
+            </div>
+        </section>
+
+        <section class="card positions-card">
+            <div class="card-header">
+                <h2>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
                         <line x1="8" y1="21" x2="16" y2="21"/>
                         <line x1="12" y1="17" x2="12" y2="21"/>
@@ -316,9 +331,25 @@
                 document.querySelector('#bot-details tbody').innerHTML =
                     rows.map(r => `<tr><td>${esc(r[0])}</td><td><strong>${esc(r[1])}</strong></td></tr>`).join('');
                 renderTrades(s.trades || []);
+                renderReference(s.reference || [], s.timeframe);
             } catch (e) {
                 document.getElementById('bot-status').textContent = 'Error';
             }
+        }
+
+        function renderReference(refs, botTf) {
+            const el = document.getElementById('reference-container');
+            if (!refs.length) return;
+            const pct = v => v == null ? '--' : `<span style="color:${v >= 0 ? '#22c55e' : '#ef4444'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+            const color = t => t === 'Up' ? '#22c55e' : t === 'Down' ? '#ef4444' : '#eab308';
+            el.innerHTML = `<table class="positions-table"><thead><tr><th>Candles</th><th>Price</th><th>Last candle</th><th>24h</th>`
+                + `<th>Trend (EMA 100)</th><th>RSI</th><th>Volume</th></tr></thead><tbody>`
+                + refs.map(r => `<tr><td><strong>${esc(r.timeframe)}</strong>${r.timeframe === botTf ? ' (bot)' : ''}</td>`
+                    + `<td>${usd(r.close)}</td><td>${pct(r.change_pct)}</td><td>${pct(r.change_24h_pct)}</td>`
+                    + `<td style="color:${color(r.trend)}">${esc(r.trend)}</td>`
+                    + `<td>${r.rsi}${r.rsi <= 30 ? ' (oversold)' : r.rsi >= 70 ? ' (overbought)' : ''}</td>`
+                    + `<td>${r.volume_x == null ? '--' : r.volume_x + 'x avg'}</td></tr>`).join('')
+                + `</tbody></table>`;
         }
 
         function renderTrades(trades) {

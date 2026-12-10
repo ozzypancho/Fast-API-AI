@@ -15,6 +15,7 @@ from .data import TIMEFRAME_MS, fetch_recent, make_exchange
 from .decide import execute, protect
 from .notify import Telegram, wrap_log
 from .sentiment import cached, describe, fear_greed
+from . import reference
 from .strategy import get_strategy
 
 
@@ -129,6 +130,7 @@ class Engine:
         if len(df) <= self.strategy.warmup:
             raise RuntimeError(f"Only {len(df)} candles available, need > {self.strategy.warmup}")
         fear_greed()  # refresh the display-only sentiment reading (cached 1h)
+        reference.refresh(self.data_ex, self.cfg.data_symbol, list(self.cfg.ref_timeframes))  # display only
         last = df.iloc[-1]
         last_ts = int(last["ts"])
         if last_ts <= self.state.get("last_ts", 0):
@@ -262,6 +264,7 @@ class Engine:
             "peak_equity": self.state.get("peak_equity"),
             "telegram": self.telegram.enabled,
             "fear_greed": cached(),
+            "reference": reference.rows(self.cfg.data_symbol, list(self.cfg.ref_timeframes)),
             "last_signal": self.state.get("last_signal"),
             "last_error": self.last_error,
             "trades": self.broker.trades[-20:][::-1] if isinstance(self.broker, PaperAccount) else [],
