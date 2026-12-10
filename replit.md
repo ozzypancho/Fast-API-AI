@@ -161,3 +161,14 @@ duplicate orders. Run a single process (no extra uvicorn workers).
 3. Paper trade it for at least 1–2 weeks and compare with expectations.
 4. Add Coinbase keys, set `BOT_MODE=live`, `CONTRACTS=1`, and watch the first trades,
    including that the stop order appears on Coinbase.
+
+## Research notes: higher-leverage "take profits" strategy (next to build)
+Separate strategy from Swing Retest: one entry, no adds, bank profit in steps.
+Backtests (XRP/BTC 6h, 2019-2026, fees + funding, isolated margin, stop at 80% of the way to liquidation):
+- XRP, 5x, 8% stop, 5% risk, sell 1/3 at +8%, 1/3 at +16%, trail the rest: +214%, worst drawdown -19%
+  (vs +116% / -24% for hold + adds with the same stop). Both test periods positive.
+- 10x (4% stop) and 20x (2% stop) fail on 6h candles: stops are inside normal candle noise.
+  Higher leverage would need a faster entry signal on shorter candles.
+- BTC prefers holding; early profit-taking cut its winners.
+Building blocks already in the code: `SwingParams.tp_ladder`, `max_entries=1`,
+`ISOLATED_LEVERAGE` / `MAINT_MARGIN_PCT` liquidation model, `max_leverage_used` in backtests.
