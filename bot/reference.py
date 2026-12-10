@@ -29,7 +29,7 @@ def _row(df, tf: str) -> dict:
         "change_24h_pct": round(float(c.iloc[-1] / c.iloc[-1 - day] - 1) * 100, 2) if len(c) > day else None,
         "trend": trend,
         "ema": float(e.iloc[-1]),
-        "rsi": round(float(rsi(c, 14).iloc[-1]), 1),
+        "rsi": round(float(rsi(c, 14).fillna(100).iloc[-1]), 1),  # no down moves = 100
         "volume_x": round(float(v.iloc[-1] / v.iloc[-21:-1].mean()), 2) if v.iloc[-21:-1].mean() else None,
     }
 
