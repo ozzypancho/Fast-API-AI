@@ -289,6 +289,7 @@
                     ['Telegram alerts', s.telegram ? 'On' : 'Off (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)'],
                     ['Last candle', sig ? sig.candle + ' · close ' + usd(sig.close) + (sig.volume_spike ? ' · volume spike' : '') : 'waiting for first candle'],
                     ['Trend EMA (100)', sig ? usd(sig.ema) : '--'],
+                    ['Fear & Greed (info only)', s.fear_greed ? s.fear_greed.value + ' · ' + s.fear_greed.label : '--'],
                 ];
                 if (s.last_error) rows.push(['Last error', s.last_error]);
                 document.querySelector('#bot-details tbody').innerHTML =

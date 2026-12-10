@@ -36,7 +36,7 @@ class Telegram:
             pass  # notifications must never break trading
 
 
-def wrap_log(log, tg: Telegram):
+def wrap_log(log, tg: Telegram, context=lambda: ""):
     """Log to the dashboard, and to Telegram for important events."""
     last_error = [None]
 
@@ -48,5 +48,11 @@ def wrap_log(log, tg: Telegram):
             last_error[0] = details
         if action in NOTIFY or action.startswith("Add"):
             icon = {"success": "✅", "error": "⚠️"}.get(status, "ℹ️")
-            tg.send(f"{icon} {action}: {details}")
+            extra = ""
+            if action in ("Open", "Close", "Profit", "Exit") or action.startswith("Add"):
+                try:
+                    extra = context()
+                except Exception:
+                    extra = ""
+            tg.send(f"{icon} {action}: {details}" + (f"\n{extra}" if extra else ""))
     return _log

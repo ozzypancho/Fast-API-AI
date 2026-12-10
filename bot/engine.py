@@ -14,6 +14,7 @@ from .config import Settings
 from .data import TIMEFRAME_MS, fetch_recent, make_exchange
 from .decide import execute, protect
 from .notify import Telegram, wrap_log
+from .sentiment import cached, describe, fear_greed
 from .strategy import get_strategy
 
 
@@ -21,7 +22,7 @@ class Engine:
     def __init__(self, cfg: Settings, log=lambda action, details, status="info": None):
         self.cfg = cfg
         self.telegram = Telegram(cfg.telegram_token, cfg.telegram_chat_id, prefix=f"[{cfg.mode.upper()} {cfg.data_symbol}] ")
-        self.log = wrap_log(log, self.telegram)
+        self.log = wrap_log(log, self.telegram, lambda: describe(cached()))
         self.strategy = get_strategy(cfg.strategy)
         self.state = self._load()
         self.data_ex = make_exchange(cfg)
@@ -136,6 +137,7 @@ class Engine:
             return
 
         price = float(last["close"])
+        fear_greed()  # refresh the display-only sentiment reading (cached 1h)
         new_bars = df[df["ts"] > self.state.get("last_ts", 0)].to_dict("records")
         if not self.cfg.live:
             # Paper: apply stop/take-profit for candles since the last check.
@@ -252,6 +254,7 @@ class Engine:
             "max_drawdown_pct": self.cfg.max_drawdown_pct,
             "peak_equity": self.state.get("peak_equity"),
             "telegram": self.telegram.enabled,
+            "fear_greed": cached(),
             "last_signal": self.state.get("last_signal"),
             "last_error": self.last_error,
             "trades": self.broker.trades[-20:][::-1] if isinstance(self.broker, PaperAccount) else [],
