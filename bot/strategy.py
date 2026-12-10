@@ -143,7 +143,7 @@ def get_strategy(name: str) -> Strategy:
     from .config import settings
     from .swing import SwingParams, SwingRetest
     if name == SwingRetest.name:
-        return SwingRetest(SwingParams(entry_mode=settings.entry_mode, ladder=settings.ladder,
+        return SwingRetest(SwingParams(entry_mode=settings.entry_mode, sl=settings.swing_stop, ladder=settings.ladder,
                                        ladder_levels=settings.ladder_levels, ladder_depth=settings.ladder_depth))
     STRATEGIES = {cls.name: cls for cls in (VolumeReaction,)}
     if name not in STRATEGIES:

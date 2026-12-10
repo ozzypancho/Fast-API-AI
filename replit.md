@@ -23,7 +23,7 @@ Coinbase candles ─► strategy (bot/strategy.py) ─► decision rules (bot/de
 - **Retest add (up to 4 adds):** after a 10% run from the last entry, a pullback of at least
   5% that holds above the last entry (higher low), then RSI turns back with volume.
   E.g. 0.70 entry -> 0.80 -> retest 0.73 -> add; 0.85 -> retest 0.80 -> add.
-- **Stop (one for the whole position):** the highest of 10% below average price,
+- **Stop (one for the whole position):** the highest of 8% below average price (`SWING_STOP_PCT`),
   1% under the latest retest low, and 6 x ATR under the best close.
 - **Profit lock:** after the first add (or once the trade is +15%), the stop never sits
   below the average price + 0.5%. Each add is sized so the new average stays under the
@@ -126,14 +126,15 @@ templates/, static/  dashboard UI
 | `CONTRACTS` | `3` | contracts for the first entry when `SIZING=contracts` |
 | `PCT_EQUITY` / `LEVERAGE` | `2` / `1` | per-entry size when `SIZING=pct_equity` |
 | `ORDER_USD` | `50` | per-entry notional when `SIZING=usd` |
-| `RISK_PCT` | `3` | `SIZING=risk`: % of equity lost if the first entry hits its stop |
+| `RISK_PCT` | `5` | `SIZING=risk`: % of equity lost if the first entry hits its stop |
 | `ADD_MULT` | `1.0` | each add = this x the first entry (shrunk to keep the profit lock) |
 | `MAX_LEVERAGE` | `3` | total position notional never exceeds this x equity |
 | `MAX_CONTRACTS` | `15` | hard cap on the whole position |
 | `ALLOW_SHORTS` | `true` | allow short positions |
 | `MAX_DAILY_LOSS_USD` | `400` | daily loss limit |
 | `MAINT_MARGIN_PCT` / `LIQUIDATION_FEE_PCT` | `5` / `1` | paper + backtest liquidation model (cross margin: liquidated when equity falls to this % of notional) |
-| `MAX_DRAWDOWN_PCT` | `20` | kill switch: no new trades once equity is this far below its peak (exits still managed). Resume from the dashboard. `0` = off |
+| `SWING_STOP_PCT` | `8` | swing strategy stop distance from the average price |
+| `MAX_DRAWDOWN_PCT` | `30` | kill switch: no new trades once equity is this far below its peak (exits still managed). Resume from the dashboard. `0` = off |
 | `STOP_LIMIT_SLIPPAGE_PCT` | `2` | how far past the stop trigger the limit price sits (Coinbase has no stop-market orders; a wider buffer makes a fill on a fast move likelier) |
 | `FUNDING_LONG_APR` / `FUNDING_SHORT_APR` | `10` / `0` | yearly funding cost (% of notional) charged in paper + backtest; negative = you receive it |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty | phone alerts (see below) |

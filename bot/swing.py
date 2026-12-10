@@ -58,7 +58,7 @@ class SwingParams:
     vol_mult: float = 1.5       # entry volume vs its average
     add_vol_mult: float = 1.0   # retest bounce volume vs its average
     atr_len: int = 14
-    sl: float = 0.10            # max loss from average price
+    sl: float = 0.08            # max loss from average price (backtests: 7-8% beat 10% on XRP and BTC)
     run: float = 0.10           # move needed from the last entry before a retest counts
     pullback: float = 0.05      # pullback from the high that counts as a retest
     stop_buffer: float = 0.01   # stop sits this far under the retest low

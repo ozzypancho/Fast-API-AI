@@ -26,6 +26,7 @@ class Settings:
     # First entry as a 1-2-4-8 bid ladder (LADDER=on) instead of one market order.
     ladder: bool = _bool("LADDER", False)
     ladder_levels: int = int(os.getenv("LADDER_LEVELS", "4"))
+    swing_stop: float = float(os.getenv("SWING_STOP_PCT", "8")) / 100  # swing strategy: max loss from average price
     ladder_depth: float = float(os.getenv("LADDER_DEPTH_PCT", "6")) / 100
 
     # Size of EACH entry (the strategy can add up to 6 times):
@@ -38,7 +39,7 @@ class Settings:
     sizing: str = os.getenv("SIZING", "risk")
     contracts: int = int(os.getenv("CONTRACTS", "3"))
     order_usd: float = float(os.getenv("ORDER_USD", "50"))
-    risk_pct: float = float(os.getenv("RISK_PCT", "3"))
+    risk_pct: float = float(os.getenv("RISK_PCT", "5"))
     add_mult: float = float(os.getenv("ADD_MULT", "1.0"))
     # Total position notional never exceeds MAX_LEVERAGE x equity.
     max_leverage: float = float(os.getenv("MAX_LEVERAGE", "3"))
@@ -66,7 +67,7 @@ class Settings:
     maint_margin_pct: float = float(os.getenv("MAINT_MARGIN_PCT", "5"))         # paper/backtest liquidation model
     isolated_leverage: float = float(os.getenv("ISOLATED_LEVERAGE", "0"))      # backtest: isolated margin at this leverage (0 = cross)
     liquidation_fee_pct: float = float(os.getenv("LIQUIDATION_FEE_PCT", "1"))  # extra cost when liquidated
-    max_drawdown_pct: float = float(os.getenv("MAX_DRAWDOWN_PCT", "20"))
+    max_drawdown_pct: float = float(os.getenv("MAX_DRAWDOWN_PCT", "30"))
     # Telegram notifications (optional; the bot never waits for a reply).
     telegram_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")

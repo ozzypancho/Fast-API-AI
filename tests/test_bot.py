@@ -272,7 +272,7 @@ def test_swing_locks_profit_after_add_even_if_retest_low_is_close():
 
 
 def test_swing_breakeven_lock_without_adds():
-    m = SwingManager(SwingParams(trail_atr=0, be_at=0.15))
+    m = SwingManager(SwingParams(trail_atr=0, be_at=0.15, sl=0.10))
     m.after_fill(("open", -1), 1.00, 3)
     assert m.protection(-3, 1.00, 0.90)[0] == pytest.approx(1.10)    # +10%: still 10% stop
     assert m.protection(-3, 1.00, 0.84)[0] == pytest.approx(0.995)   # +16%: locked in profit
@@ -374,7 +374,7 @@ def test_ladder_replaces_open_with_bids():
     assert prices == pytest.approx([1.00, 0.98, 0.96, 0.94])
     assert [w for _, w in act[0][2]] == [1, 2, 4, 8]
     assert act[0][3] == pytest.approx(0.90)            # one stop below all bids
-    s = SwingManager(SwingParams(ladder=True))
+    s = SwingManager(SwingParams(ladder=True, sl=0.10))
     short = s.on_bar(sbar(1.00, 0.98, 1.00, short_entry=True), 0)[0]
     assert [px for px, _ in short[2]][-1] == pytest.approx(1.06) and short[3] == pytest.approx(1.10)
 
@@ -397,7 +397,7 @@ def test_ladder_flow_in_paper_account(cfg):
                 paper_starting_balance=20_000)
     acct = PaperAccount(c)
     acct.integer_contracts = True
-    m = SwingManager(SwingParams(ladder=True, ladder_bars=2, trail_atr=0, be_at=0))
+    m = SwingManager(SwingParams(ladder=True, ladder_bars=2, trail_atr=0, be_at=0, sl=0.10))
     acts = m.on_bar(sbar(1.00, 0.98, 1.00, long_entry=True), 0)
     execute(acct, m, acts, 1.00, c)
     first = acct.contracts
@@ -417,7 +417,7 @@ def test_ladder_worst_case_loss_is_capped(cfg):
     c = replace(cfg, sizing="risk", risk_pct=3, max_leverage=100, max_contracts=1e9, trade_symbol="XRP/USD:USD",
                 fee_pct=0, maker_fee_pct=0, slippage_pct=0)
     acct = PaperAccount(c)
-    m = SwingManager(SwingParams(ladder=True, trail_atr=0, be_at=0))
+    m = SwingManager(SwingParams(ladder=True, trail_atr=0, be_at=0, sl=0.10))
     execute(acct, m, m.on_bar(sbar(1.00, 0.98, 1.00, long_entry=True), 0), 1.00, c)
     acct.check_limits({"ts": 1, "open": 0.99, "high": 0.99, "low": 0.93, "close": 0.93})  # every bid fills
     stop, _ = m.protection(acct.contracts, acct.entry, 0.93)
@@ -427,7 +427,7 @@ def test_ladder_worst_case_loss_is_capped(cfg):
 
 
 def test_ladder_cancelled_when_stopped_out():
-    m = SwingManager(SwingParams(ladder=True))
+    m = SwingManager(SwingParams(ladder=True, sl=0.10))
     m.after_fill(("ladder", 1, [(1.0, 1)], 0.9), 1.0, 1)
     assert m.on_bar(sbar(0.95, 0.85, 0.88), 0)[0] == ("cancel_ladder",)
 
