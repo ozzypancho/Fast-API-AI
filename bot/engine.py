@@ -124,6 +124,7 @@ class Engine:
                           bars=self.strategy.warmup + 50)
         if len(df) <= self.strategy.warmup:
             raise RuntimeError(f"Only {len(df)} candles available, need > {self.strategy.warmup}")
+        fear_greed()  # refresh the display-only sentiment reading (cached 1h)
         last = df.iloc[-1]
         last_ts = int(last["ts"])
         if last_ts <= self.state.get("last_ts", 0):
@@ -137,7 +138,6 @@ class Engine:
             return
 
         price = float(last["close"])
-        fear_greed()  # refresh the display-only sentiment reading (cached 1h)
         new_bars = df[df["ts"] > self.state.get("last_ts", 0)].to_dict("records")
         if not self.cfg.live:
             # Paper: apply stop/take-profit for candles since the last check.
