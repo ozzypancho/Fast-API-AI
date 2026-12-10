@@ -63,6 +63,8 @@ class Settings:
     funding_long_apr: float = float(os.getenv("FUNDING_LONG_APR", "10"))
     funding_short_apr: float = float(os.getenv("FUNDING_SHORT_APR", "0"))
     # Account kill switch: no new entries once equity is this far below its peak.
+    maint_margin_pct: float = float(os.getenv("MAINT_MARGIN_PCT", "5"))         # paper/backtest liquidation model
+    liquidation_fee_pct: float = float(os.getenv("LIQUIDATION_FEE_PCT", "1"))  # extra cost when liquidated
     max_drawdown_pct: float = float(os.getenv("MAX_DRAWDOWN_PCT", "20"))
     # Telegram notifications (optional; the bot never waits for a reply).
     telegram_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")

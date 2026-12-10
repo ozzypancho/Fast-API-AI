@@ -509,3 +509,19 @@ def test_climax_trim_on_big_new_high_candle_then_buy_back(d):
 
 def test_buy_back_size_overrides_add_size(cfg):
     assert entry_size(replace(cfg, max_contracts=10), 1e6, 100.0, 1, True, ("add", 1, None, 3), None) == 3
+
+
+@pytest.mark.parametrize("d", [1, -1])
+def test_liquidation_when_leverage_too_high(cfg, d):
+    c = replace(cfg, maint_margin_pct=5, liquidation_fee_pct=1, paper_starting_balance=1000)
+    acct = PaperAccount(c)
+    acct.market("buy" if d > 0 else "sell", 1, 100_000.0)   # $1,000 notional... at 1x: no liquidation
+    assert acct.liquidation_price() is None if d > 0 else acct.liquidation_price() > 150_000
+    acct = PaperAccount(replace(c, max_contracts=100))
+    acct.market("buy" if d > 0 else "sell", 10, 100_000.0)  # 10x
+    liq = acct.liquidation_price()
+    assert liq == pytest.approx(100_000 * (1 - d * 0.1) / (1 - d * 0.05), rel=1e-6)
+    acct.set_protection(10 * d, 100_000 * (1 - d * 0.2), None)   # stop beyond liquidation: useless
+    lo = 100_000 * (1 - d * 0.12)
+    assert acct.check_exits({"ts": 1, "open": 100_000, "high": max(100_000, lo), "low": min(100_000, lo), "close": lo}) == "liquidation"
+    assert acct.contracts == 0 and acct.balance < 1000 * 0.5   # lost about 60% of the account

@@ -53,6 +53,20 @@ class PaperAccount:
     def mark(self, price: float) -> None:
         self.last_price = price
 
+    def liquidation_price(self) -> float | None:
+        """Price where equity falls to the maintenance margin (cross margin: the whole balance
+        backs the position). Solves balance + (P - E) Q = mm |Q| P for P."""
+        if not self.contracts or not self.cfg.maint_margin_pct:
+            return None
+        q = self.contracts * self.cfg.contract_size
+        mm = self.cfg.maint_margin_pct / 100
+        p = (self.entry * q - self.balance) / (q - mm * abs(q))
+        return p if p > 0 else None
+
+    def leverage(self) -> float:
+        eq = self.equity()
+        return self._btc(self.contracts) * self.last_price / eq if self.contracts and eq > 0 else 0.0
+
     def accrue_funding(self, hours: float) -> float:
         """Charge perpetual-futures funding for holding the position this long.
         Longs pay FUNDING_LONG_APR % a year of notional, shorts pay FUNDING_SHORT_APR
@@ -133,6 +147,17 @@ class PaperAccount:
             return None
         long = self.contracts > 0
         side, n = ("sell" if long else "buy"), abs(self.contracts)
+        liq = self.liquidation_price()
+        if liq is not None:
+            touched = bar["low"] <= liq if long else bar["high"] >= liq
+            gapped = bar["open"] <= liq if long else bar["open"] >= liq
+            stop_first = self.stop is not None and (self.stop > liq if long else self.stop < liq)
+            if touched and (gapped or not stop_first):
+                price = min(liq, bar["open"]) if long else max(liq, bar["open"])
+                self._fill(side, n, price, bar["ts"], "liquidation")
+                self.balance -= self._btc(n) * price * self.cfg.liquidation_fee_pct / 100
+                self.trades[-1]["pnl"] = round(self.trades[-1]["pnl"] - self._btc(n) * price * self.cfg.liquidation_fee_pct / 100, 2)
+                return "liquidation"
         if self.stop is not None and (bar["low"] <= self.stop if long else bar["high"] >= self.stop):
             # A gap through the stop fills at the open, not the stop.
             price = min(self.stop, bar["open"]) if long else max(self.stop, bar["open"])

@@ -132,6 +132,7 @@ templates/, static/  dashboard UI
 | `MAX_CONTRACTS` | `15` | hard cap on the whole position |
 | `ALLOW_SHORTS` | `true` | allow short positions |
 | `MAX_DAILY_LOSS_USD` | `400` | daily loss limit |
+| `MAINT_MARGIN_PCT` / `LIQUIDATION_FEE_PCT` | `5` / `1` | paper + backtest liquidation model (cross margin: liquidated when equity falls to this % of notional) |
 | `MAX_DRAWDOWN_PCT` | `20` | kill switch: no new trades once equity is this far below its peak (exits still managed). Resume from the dashboard. `0` = off |
 | `STOP_LIMIT_SLIPPAGE_PCT` | `2` | how far past the stop trigger the limit price sits (Coinbase has no stop-market orders; a wider buffer makes a fill on a fast move likelier) |
 | `FUNDING_LONG_APR` / `FUNDING_SHORT_APR` | `10` / `0` | yearly funding cost (% of notional) charged in paper + backtest; negative = you receive it |

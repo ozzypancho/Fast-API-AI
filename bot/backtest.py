@@ -43,6 +43,7 @@ def run_backtest(df: pd.DataFrame, cfg: Settings, strategy=None, integer: bool |
             acct.cancel_limits()
         acct.mark(bar["close"])
         acct.accrue_funding(bar_hours)
+        acct.max_lev = max(getattr(acct, "max_lev", 0.0), acct.leverage())
         equity_curve.append(acct.equity())
         pos = acct.position()
         actions = mgr.on_bar(bar, pos["contracts"], cfg.allow_shorts, pos["entry"])
@@ -90,6 +91,8 @@ def summarize(acct: PaperAccount, curve: list, df: pd.DataFrame, cfg: Settings, 
         "btc_change_pct": round((last / first - 1) * 100, 2),
         "fees_pct_per_side": cfg.fee_pct,
         "funding_paid": round(getattr(acct, "funding_paid", 0.0), 2),
+        "max_leverage_used": round(getattr(acct, "max_lev", 0.0), 2),
+        "liquidations": reasons.get("liquidation", 0),
     }
 
 
