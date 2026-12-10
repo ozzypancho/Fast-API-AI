@@ -202,3 +202,14 @@ candles (Dec 2024 - Dec 2026, XRP BTC ETH SOL DOGE LINK) with maker entries, 2-4
   when price reaches those obvious levels it usually keeps going.
 - Bids 5% away were slightly positive per trade (+0.07% to +0.18% worst case), only 3-4 of 6 coins
   profitable, roughly break-even at 1% risk per trade. Too thin to trade.
+
+## Research notes: "read the last N candles" model (tested and rejected)
+A logistic model trained on the last 15 6h candles of 12 coins (return, range, close position and volume of
+each candle, plus RSI/EMA context) predicting the next 24h. Retrained each year on earlier data only.
+- **As an entry filter on the swing bots:** no consistent gain. Requiring agreement cut XRP returns
+  (+72% → +18%) and hurt BTC. Vetoing only strong disagreement lifted XRP but raised drawdown (−24% → −40%)
+  and lost on BTC.
+- **As its own strategy** (trade only the most confident 1% of calls, 2% risk, 12–24h hold, 12 coins,
+  2021–2026): about +2% per coin over the whole period. Top 3% lost money.
+- **100 candles instead of 15:** worse (AUC 0.519 vs 0.522; −2% to −5% per coin). A 100-candle summary
+  (trend, range position, volume trend) was also worse. More history added noise, not signal.
