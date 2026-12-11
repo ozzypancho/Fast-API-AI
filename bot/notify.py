@@ -10,7 +10,7 @@ import threading
 import urllib.request
 
 # Log actions worth a phone notification. Everything else stays on the dashboard.
-NOTIFY = {"Open", "Close", "Profit", "Exit", "Stop hit", "Risk", "Error", "Bot", "Ladder", "Order flow"}
+NOTIFY = {"Open", "Close", "Profit", "Exit", "Stop hit", "Risk", "Error", "Bot", "Ladder", "Order flow", "Event"}
 
 
 class Telegram:

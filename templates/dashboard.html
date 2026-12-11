@@ -340,6 +340,9 @@
                     ['Telegram alerts', s.telegram ? 'On' : 'Off (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)'],
                     ['Last candle', sig ? sig.candle + ' · close ' + usd(sig.close) + (sig.volume_spike ? ' · volume spike' : '') : 'waiting for first candle'],
                     ['Trend EMA (100)', sig ? usd(sig.ema) : '--'],
+                    ['Big US events', !s.events ? '--' : s.events.pause && s.events.active ? `PAUSED for ${s.events.active.title} (${s.events.active.time_utc}): no new entries, open trades unaffected`
+                        : (s.events.upcoming.length ? 'Next: ' + s.events.upcoming.map(e => `${e.title} · ${e.time_utc}`).join(' | ') : 'None left this week')
+                          + (s.events.pause ? ' (entries pause around these)' : ' (heads-up only; set EVENT_PAUSE=true to skip entries)')],
                     ['Fear & Greed (info only)', s.fear_greed ? s.fear_greed.value + ' · ' + s.fear_greed.label : '--'],
                 ];
                 if (s.last_error) rows.push(['Last error', s.last_error]);

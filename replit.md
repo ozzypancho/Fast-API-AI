@@ -230,3 +230,16 @@ Test on 180 days of daily OKX data, 12 coins (Jun-Dec 2026):
   The Dec 4 crash alone is about half of that.
 - Smaller flushes (≥3%) lose holding 1 day (−$42). Squeezes, crowd ratio and spot-vs-futures gaps showed
   no reliable edge on their own.
+
+## Big US events: heads-up (pause opt-in)
+`bot/events.py` reads the free ForexFactory weekly calendar (hourly) for high-impact US events:
+Fed decisions/press conferences/speeches, CPI, jobs reports. About 2h before each one Telegram gets
+a heads-up and the dashboard shows the next events. `EVENT_PAUSE=true` also skips new entries and
+adds from `EVENT_BEFORE_HOURS` (2) before to `EVENT_AFTER_HOURS` (3) after; open trades, stops,
+take-profits and resting orders are never touched. `EVENT_ALERTS=false` turns the heads-up off.
+
+Backtest, 12 coins, 2020-2026, Fed decisions + jobs reports (CPI dates not available historically):
+- The 6h candle holding a Fed decision ranges 5.4% high-to-low vs 3.4% normally; jobs reports 4.2%.
+- Pausing skipped only 1-5 trades per coin over 7 years. Drawdown unchanged (−48.5% vs −48.4% avg).
+  XRP swing +66% → +37%, take-profit +144% → +94% (skipped winners). 5 coins better, 6 worse.
+- So the pause is off by default; the alert stays on.

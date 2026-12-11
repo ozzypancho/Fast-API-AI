@@ -31,6 +31,12 @@ class Settings:
     ladder_levels: int = int(os.getenv("LADDER_LEVELS", "4"))
     swing_stop: float = float(os.getenv("SWING_STOP_PCT", "8")) / 100  # swing strategy: max loss from average price
     orderflow: bool = os.getenv("ORDERFLOW", "true").lower() == "true"  # OKX order-flow card, hourly recording and Telegram alerts (info only)
+    # Big US events (Fed, jobs, CPI). Heads-up on Telegram by default; pausing entries is opt-in because the
+    # 2020-2026 backtest showed it skipped a few trades (some big XRP winners) without lowering drawdown.
+    event_alerts: bool = os.getenv("EVENT_ALERTS", "true").lower() == "true"
+    event_pause: bool = os.getenv("EVENT_PAUSE", "false").lower() == "true"  # no new entries around big US events
+    event_before_h: float = float(os.getenv("EVENT_BEFORE_HOURS", "2"))
+    event_after_h: float = float(os.getenv("EVENT_AFTER_HOURS", "3"))
     ref_timeframes: tuple = tuple(t.strip() for t in os.getenv("REF_TIMEFRAMES", "15m,1h,6h,1d").split(",") if t.strip())  # dashboard reference only
     tp_stop: float = float(os.getenv("TP_STOP_PCT", "8")) / 100        # take-profit strategy stop
     tp_bot: bool = _bool("TP_BOT", True)                               # run the take-profit strategy alongside (paper)

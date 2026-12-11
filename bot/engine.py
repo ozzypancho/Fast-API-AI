@@ -15,7 +15,7 @@ from .data import TIMEFRAME_MS, fetch_recent, make_exchange
 from .decide import execute, protect
 from .notify import Telegram, wrap_log
 from .sentiment import cached, describe, fear_greed
-from . import orderflow, reference
+from . import events, orderflow, reference
 from .strategy import get_strategy
 
 
@@ -131,6 +131,12 @@ class Engine:
             raise RuntimeError(f"Only {len(df)} candles available, need > {self.strategy.warmup}")
         fear_greed()  # refresh the display-only sentiment reading (cached 1h)
         reference.refresh(self.data_ex, self.cfg.data_symbol, list(self.cfg.ref_timeframes))  # display only
+        if (self.cfg.event_alerts or self.cfg.event_pause) and not self.label:  # heads-up once per event, main bot only
+            for e in events.heads_up(self.cfg.event_before_h):
+                plan = (f"New entries paused from {self.cfg.event_before_h:g}h before to {self.cfg.event_after_h:g}h after. "
+                        f"Open trades and their stops are not touched." if self.cfg.event_pause
+                        else "Expect a bigger move than usual (Fed candles average ~60% wider). The bot keeps trading normally.")
+                self.log("Event", f"🗓️ {e['title']} at {e['time_utc']}. {plan}")
         if self.cfg.orderflow:
             coin = self.cfg.data_symbol.split("/")[0]
             orderflow.refresh(coin)  # display + alerts only; also records hourly history
@@ -182,6 +188,13 @@ class Engine:
         actions = self.manager.on_bar(sig, pos, self.cfg.allow_shorts, self.broker.position()["entry"])
         if self._drawdown_hit():
             # Kill switch: keep managing exits, but no new trades or adds until resumed.
+            actions = [a for a in actions if a[0] in ("close", "reduce", "cancel_ladder")]
+        event = events.active(self.cfg.event_before_h, self.cfg.event_after_h) if self.cfg.event_pause else None
+        if event:
+            # Big scheduled US event: skip new entries and adds only. Exits, stops and resting orders stay.
+            skipped = [a for a in actions if a[0] not in ("close", "reduce", "cancel_ladder")]
+            if skipped:
+                self.log("Event", f"Skipped {', '.join(a[0] for a in skipped)}: {event['title']} at {event['time_utc']}")
             actions = [a for a in actions if a[0] in ("close", "reduce", "cancel_ladder")]
         if actions:
             execute(self.broker, self.manager, actions, price, self.cfg, last_ts, self.log)
@@ -270,6 +283,10 @@ class Engine:
             "peak_equity": self.state.get("peak_equity"),
             "telegram": self.telegram.enabled,
             "fear_greed": cached(),
+            "events": {"pause": self.cfg.event_pause, "alerts": self.cfg.event_alerts, "before_h": self.cfg.event_before_h, "after_h": self.cfg.event_after_h,
+                       "active": events.active(self.cfg.event_before_h, self.cfg.event_after_h, evts=events._cache["events"] or [])
+                       if self.cfg.event_pause else None,
+                       "upcoming": events.upcoming(3, evts=events._cache["events"] or [])},
             "orderflow": orderflow.cached(self.cfg.data_symbol.split("/")[0]) if self.cfg.orderflow else None,
             "reference": reference.rows(self.cfg.data_symbol, list(self.cfg.ref_timeframes)),
             "last_signal": self.state.get("last_signal"),

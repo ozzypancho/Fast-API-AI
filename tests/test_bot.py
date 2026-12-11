@@ -615,3 +615,44 @@ def test_orderflow_needs_a_day_of_data():
     from bot import orderflow
     assert orderflow.summarize(_of_rows(n=10)) is None
     assert orderflow.alerts(None) == []
+
+
+# --- economic event pause -----------------------------------------------------
+
+FF = [
+    {"title": "CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "impact": "High"},
+    {"title": "Core CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "impact": "High"},
+    {"title": "FOMC Statement", "country": "USD", "date": "2026-12-16T14:00:00-05:00", "impact": "High"},
+    {"title": "ECB Speech", "country": "EUR", "date": "2026-12-10T08:00:00-05:00", "impact": "High"},
+    {"title": "Retail Sales", "country": "USD", "date": "2026-12-11T08:30:00-05:00", "impact": "Medium"},
+]
+
+
+def test_events_parse_window_and_grouping():
+    from bot import events
+    ev = events._parse(FF)
+    assert [e["title"] for e in ev] == ["CPI m/m", "Core CPI m/m", "FOMC Statement"]   # USD + High only
+    cpi = ev[0]["ts"]                                                                   # 13:30 UTC
+    assert events.active(2, 3, now=cpi - 1.5 * 3600, evts=ev)["title"] == "CPI m/m, Core CPI m/m"
+    assert events.active(2, 3, now=cpi + 2.9 * 3600, evts=ev) is not None
+    assert events.active(2, 3, now=cpi - 2.5 * 3600, evts=ev) is None
+    assert events.active(2, 3, now=cpi + 3.5 * 3600, evts=ev) is None
+    assert [e["title"] for e in events.upcoming(3, now=cpi + 60, evts=ev)] == ["FOMC Statement"]
+
+
+def test_events_heads_up_once(monkeypatch):
+    from bot import events
+    monkeypatch.setattr(events, "_warned", set())
+    ev = events._parse(FF); cpi = ev[0]["ts"]
+    assert events.heads_up(2, now=cpi - 10 * 3600, evts=ev) == []          # too early
+    assert len(events.heads_up(2, now=cpi - 2.5 * 3600, evts=ev)) == 1
+    assert events.heads_up(2, now=cpi - 2 * 3600, evts=ev) == []           # already announced
+
+
+def test_event_pause_blocks_entries_but_not_exits():
+    from bot import events
+    ev = events._parse(FF); cpi = ev[0]["ts"]
+    actions = [("open", "long"), ("add", "long"), ("ladder",), ("close",), ("reduce", 0.5), ("cancel_ladder",)]
+    event = events.active(2, 3, now=cpi, evts=ev)
+    kept = [a for a in actions if a[0] in ("close", "reduce", "cancel_ladder")] if event else actions
+    assert [a[0] for a in kept] == ["close", "reduce", "cancel_ladder"]
