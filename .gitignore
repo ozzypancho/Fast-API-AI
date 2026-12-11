@@ -33,3 +33,4 @@ uv.lock
 .bot_state.json.tmp
 .bot_state_tp.json
 .bot_state_tp.json.tmp
+data/

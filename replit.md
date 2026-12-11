@@ -213,3 +213,20 @@ each candle, plus RSI/EMA context) predicting the next 24h. Retrained each year 
   2021–2026): about +2% per coin over the whole period. Top 3% lost money.
 - **100 candles instead of 15:** worse (AUC 0.519 vs 0.522; −2% to −5% per coin). A 100-candle summary
   (trend, range position, volume trend) was also worse. More history added noise, not signal.
+
+## Order Flow card + Telegram alerts (info only)
+`bot/orderflow.py` pulls free OKX data every 5 minutes: spot vs futures taker buying, open interest
+(OI), the long/short account ratio and funding. It shows them on the dashboard with a plain-English read,
+sends sharp setups to Telegram (each kind at most once per 6h per coin) and appends every hour to
+`data/orderflow_<COIN>.csv` so a longer history builds up. The bot does not trade on any of it.
+Turn off with `ORDERFLOW=false`. Binance and Bybit block US connections, so OKX is used.
+
+Alerts (last 4h): price ≤-2% with OI ≤-3% = longs flushed; price ≤-2% with OI ≥+3% = shorts piling in;
+price ≥+2% with OI ≤-3% = short squeeze; price ≥+2% with OI ≥+3% = longs piling in; long/short ≥3.
+
+Test on 180 days of daily OKX data, 12 coins (Jun-Dec 2026):
+- Big flush (price and OI both down ≥5% in a day): 24 events on 11 days, next day +4.6% avg, up 83%.
+  $250 long per signal day on a $500 account: +$65 holding 1 day (9 of 11 days won), +$109 holding 3 days.
+  The Dec 4 crash alone is about half of that.
+- Smaller flushes (≥3%) lose holding 1 day (−$42). Squeezes, crowd ratio and spot-vs-futures gaps showed
+  no reliable edge on their own.

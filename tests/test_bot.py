@@ -569,3 +569,49 @@ def test_flush_fade_enters_on_flush_and_exits_on_time():
     assert m.on_bar(quiet, 3) == []
     assert m.on_bar(quiet, 3) == [("close",)]
     assert m.protection(3, 100.0, 101.0)[0] == pytest.approx(98.0)
+
+
+# --- order flow (display + alerts only) ---------------------------------------
+
+def _of_rows(n=30, px=lambda i: 1.0, oi=lambda i: 100.0, sb=60.0, ss=40.0, pb=50.0, ps=50.0, ls=2.0):
+    return [{"ts": 1_000 * 3600 * (i + 1), "time_utc": f"h{i}", "close": px(i), "spot_buy": sb, "spot_sell": ss,
+             "perp_buy": pb, "perp_sell": ps, "oi_usd": oi(i), "long_short": ls} for i in range(n)]
+
+
+def test_orderflow_long_flush_read_and_alert():
+    from bot import orderflow
+    rows = _of_rows(px=lambda i: 1.0 if i < 25 else 1.0 - 0.01 * (i - 24),      # -5% over the last 4h
+                    oi=lambda i: 100.0 if i < 25 else 100.0 - 1.5 * (i - 24))   # OI -7.5%
+    s = orderflow.summarize(rows)
+    assert s["price_chg_4h"] < -2 and s["oi_chg_4h"] < -3
+    assert any("longs getting flushed" in r for r in s["reads"])
+    assert any("Spot buyers stronger" in r for r in s["reads"])   # 60% spot vs 50% perp
+    keys = [k for k, _ in orderflow.alerts(s)]
+    assert keys == ["long_flush"]
+
+
+def test_orderflow_alerts_cooldown(monkeypatch):
+    from bot import orderflow
+    rows = _of_rows(px=lambda i: 1.0 if i < 25 else 1.0 + 0.01 * (i - 24),
+                    oi=lambda i: 100.0 if i < 25 else 100.0 - 1.5 * (i - 24), ls=3.2)
+    monkeypatch.setitem(orderflow._cache, "TST", {"t": 0, "snap": orderflow.summarize(rows)})
+    monkeypatch.setattr(orderflow, "_sent", {})
+    first = orderflow.new_alerts("TST")
+    assert len(first) == 2 and "Short squeeze" in first[0] and "Crowd very long" in first[1]
+    assert orderflow.new_alerts("TST") == []   # same alerts are not repeated within the cooldown
+
+
+def test_orderflow_record_appends_only_new_hours(tmp_path):
+    from bot import orderflow
+    rows = _of_rows()
+    assert orderflow.record("TST", rows[:10], str(tmp_path)) == 10
+    assert orderflow.record("TST", rows, str(tmp_path)) == 20
+    assert orderflow.record("TST", rows, str(tmp_path)) == 0
+    lines = (tmp_path / "orderflow_TST.csv").read_text().strip().splitlines()
+    assert len(lines) == 31 and lines[0].startswith("ts,")
+
+
+def test_orderflow_needs_a_day_of_data():
+    from bot import orderflow
+    assert orderflow.summarize(_of_rows(n=10)) is None
+    assert orderflow.alerts(None) == []

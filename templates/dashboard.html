@@ -177,6 +177,21 @@
             <div class="card-header">
                 <h2>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/>
+                    </svg>
+                    Order Flow (info + alerts only)
+                </h2>
+            </div>
+            <div class="card-body" style="overflow-x:auto;">
+                <div id="orderflow-container"><p class="empty-state">Loading after the first check…</p></div>
+                <p class="empty-state" style="margin-top:8px;">OKX spot vs futures buying, open interest and crowd positioning. Sharp moves are sent to Telegram. The bot does not trade on this.</p>
+            </div>
+        </section>
+
+        <section class="card positions-card">
+            <div class="card-header">
+                <h2>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
                     </svg>
                     Market Reference (info only)
@@ -332,9 +347,31 @@
                     rows.map(r => `<tr><td>${esc(r[0])}</td><td><strong>${esc(r[1])}</strong></td></tr>`).join('');
                 renderTrades(s.trades || []);
                 renderReference(s.reference || [], s.timeframe);
+                renderOrderFlow(s.orderflow);
             } catch (e) {
                 document.getElementById('bot-status').textContent = 'Error';
             }
+        }
+
+        function renderOrderFlow(o) {
+            const el = document.getElementById('orderflow-container');
+            if (!o) return;
+            const pct = v => v == null ? '--' : `<span style="color:${v >= 0 ? '#22c55e' : '#ef4444'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+            const buy = v => v == null ? '--' : `<span style="color:${v >= 52 ? '#22c55e' : v <= 48 ? '#ef4444' : 'inherit'}">${v.toFixed(1)}% buys</span>`;
+            const rows = [
+                ['', 'Last 4h', 'Last 24h'],
+                ['Price', pct(o.price_chg_4h), pct(o.price_chg_24h)],
+                ['Open interest (futures bets open)', pct(o.oi_chg_4h), pct(o.oi_chg_24h)],
+                ['Spot buying', buy(o.spot_buy_pct_4h), buy(o.spot_buy_pct_24h)],
+                ['Futures buying', buy(o.perp_buy_pct_4h), buy(o.perp_buy_pct_24h)],
+            ];
+            el.innerHTML = `<table class="positions-table"><thead><tr>${rows[0].map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>`
+                + rows.slice(1).map(r => `<tr><td><strong>${esc(r[0])}</strong></td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')
+                + `</tbody></table>`
+                + `<p style="margin:10px 0 4px;">Long/short accounts: <strong>${o.long_short == null ? '--' : o.long_short.toFixed(2)}</strong>`
+                + ` · Funding: <strong>${o.funding_pct == null ? '--' : (o.funding_pct >= 0 ? '+' : '') + o.funding_pct.toFixed(4) + '% / 8h'}</strong>`
+                + ` · as of ${esc(o.as_of)}</p>`
+                + `<ul style="margin:6px 0 0 18px;">${(o.reads || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul>`;
         }
 
         function renderReference(refs, botTf) {
