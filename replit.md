@@ -243,3 +243,12 @@ Backtest, 12 coins, 2020-2026, Fed decisions + jobs reports (CPI dates not avail
 - Pausing skipped only 1-5 trades per coin over 7 years. Drawdown unchanged (−48.5% vs −48.4% avg).
   XRP swing +66% → +37%, take-profit +144% → +94% (skipped winners). 5 coins better, 6 worse.
 - So the pause is off by default; the alert stays on.
+
+## Research notes: spot volume share and extreme funding (tested, no edge)
+- **Spot share of volume** (OKX spot ÷ spot+perp, daily, BTC/XRP/ETH/SOL 2020-2026, 9,500 days): the idea
+  that a down day with spot share above its 30-day average means a breakdown did not hold. Those days
+  bounced more (+1.3% over 3 days) than down days with spot share below average (+0.3%). Big drops
+  continued 5%+ within 3 days 44% vs 47% of the time. No usable difference.
+- **Extreme funding** (Hyperliquid, 12 coins, mid-2023 to Dec 2026): very negative funding (bottom 5% of
+  the past 6 months) did not lead to short squeezes (next 3 days −0.2%). Very high funding kept rising
+  (+2.5% over 3 days), mostly in 2024; in 2025-26 the effect was close to zero.
