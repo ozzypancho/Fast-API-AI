@@ -34,6 +34,9 @@ static/
 - `POST /api/2fa/verify-setup` - Verify and enable 2FA
 - `POST /api/2fa/disable` - Disable 2FA (requires password)
 - `GET /health` - Health check endpoint
+- `GET /ai-team` - AI Team page: morning stand-up from four Claude agents
+- `GET /api/ai-team/briefing` - Latest briefing and run status
+- `POST /api/ai-team/run` - Start a stand-up now
 
 ### Environment Variables Required
 
@@ -46,6 +49,17 @@ static/
 - `BYBIT_API_KEY` - Bybit API key (secret)
 - `BYBIT_API_SECRET` - Bybit API secret (secret)
 - `WEBHOOK_PASSWORD` - Password for authenticating webhook requests (secret)
+
+**Optional, for the AI Team (`ai_team.py`):**
+- `ANTHROPIC_API_KEY` - Enables the AI Team (secret)
+- `AI_TEAM_DAILY_TIME` - Daily stand-up time, HH:MM (default `08:10`; empty disables)
+- `AI_TEAM_TIMEZONE` - Time zone for the schedule (default `America/Chicago`)
+
+## AI Team
+Four Claude agents hold a morning stand-up. Email Agent (bot activity log) and Researcher
+(web search on your open symbols) run in parallel, then Strategist (risk review of balance and
+positions), then Editor (writes the briefing). They are read-only and cannot place trades.
+The daily run only fires while the app is awake (use a Reserved VM / Always On deployment).
 
 ## Security Features
 - HTTP-only cookies for session management

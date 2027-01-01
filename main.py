@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 import hmac
@@ -15,6 +16,8 @@ from fastapi.templating import Jinja2Templates
 
 import httpx
 import pyotp
+
+import ai_team
 import qrcode
 from qrcode.main import QRCode
 
@@ -566,6 +569,60 @@ async def disable_2fa(request: Request):
     TOTP_SECRET = ""
     add_log("Settings", "2FA disabled", "info")
     return JSONResponse({"status": "success", "message": "2FA disabled. Remove TOTP_SECRET from secrets to persist."})
+
+
+async def _run_ai_team(trigger: str = "manual") -> dict:
+    briefing = await ai_team.run_standup(get_wallet_balance, get_positions, webhook_logs, trigger)
+    add_log("AI Team", f"Morning stand-up complete ({trigger})", "success")
+    return briefing
+
+
+@app.on_event("startup")
+async def start_ai_team_scheduler():
+    ai_team.load_saved_briefing()
+    asyncio.create_task(ai_team.daily_scheduler(lambda: _run_ai_team("scheduled")))
+
+
+@app.get("/ai-team", response_class=HTMLResponse)
+async def ai_team_page(request: Request):
+    if not verify_session(request):
+        return RedirectResponse(url="/", status_code=302)
+    return templates.TemplateResponse(request=request, name="ai_team.html", context={
+        "configured": ai_team.is_configured(),
+        "daily_time": ai_team.DAILY_TIME,
+        "timezone": str(ai_team.TIMEZONE),
+    })
+
+
+@app.get("/api/ai-team/briefing")
+async def api_ai_team_briefing(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return JSONResponse({
+        "running": ai_team.state["running"],
+        "current": ai_team.state["current"],
+        "error": ai_team.state["error"],
+        "briefing": ai_team.state["briefing"],
+    })
+
+
+@app.post("/api/ai-team/run")
+async def api_ai_team_run(request: Request):
+    if not verify_session(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if not ai_team.is_configured():
+        return JSONResponse({"status": "error", "message": "Set ANTHROPIC_API_KEY in your secrets first."}, status_code=400)
+    if ai_team.state["running"]:
+        return JSONResponse({"status": "error", "message": "A stand-up is already running."}, status_code=409)
+
+    async def runner():
+        try:
+            await _run_ai_team("manual")
+        except Exception:
+            add_log("AI Team", ai_team.state.get("error") or "Stand-up failed", "error")
+
+    asyncio.create_task(runner())
+    return JSONResponse({"status": "started"})
 
 
 @app.get("/health")

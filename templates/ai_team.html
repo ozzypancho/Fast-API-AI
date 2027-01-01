@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Team - Morning Stand-up</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/static/style.css">
+    <style>
+        .team-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+        .agent-tile { background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; text-align: center; cursor: pointer; transition: border-color .2s; }
+        .agent-tile:hover, .agent-tile.selected { border-color: var(--primary); }
+        .agent-avatar { width: 64px; height: 64px; border-radius: 50%; background: #f5efe6; color: #d97757; display: flex; align-items: center; justify-content: center; margin: 0 auto .75rem; font-size: 2rem; }
+        .agent-tile.working .agent-avatar { animation: pulse 1.2s ease-in-out infinite; }
+        @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(217,119,87,.25); } }
+        .agent-name { font-weight: 600; color: var(--text-primary); }
+        .agent-role { font-size: .8rem; color: var(--text-secondary); margin-top: .25rem; }
+        .briefing { line-height: 1.6; color: var(--text-primary); }
+        .briefing h1, .briefing h2, .briefing h3 { margin: 1rem 0 .5rem; font-size: 1.05rem; }
+        .briefing ul { padding-left: 1.25rem; }
+        .briefing a { color: var(--secondary); }
+        .meta { color: var(--text-muted); font-size: .85rem; }
+        .status-line { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+    </style>
+</head>
+<body class="dashboard-page">
+    <nav class="navbar">
+        <div class="nav-brand"><span>AI Team</span></div>
+        <div class="nav-actions">
+            <a href="/dashboard" class="btn btn-outline">Dashboard</a>
+            <a href="/logout" class="btn btn-outline">Logout</a>
+        </div>
+    </nav>
+
+    <main class="dashboard-content">
+        <div class="dashboard-header">
+            <h1>Team update meeting</h1>
+            <p>Four Claude agents report on your bot every morning{% if daily_time %} at {{ daily_time }} ({{ timezone }}){% endif %}. They read data and write; they never place trades.</p>
+        </div>
+
+        {% if not configured %}
+        <div class="alert alert-error">Add <code>ANTHROPIC_API_KEY</code> to your Replit secrets and restart the app to turn the team on.</div>
+        {% endif %}
+
+        <div class="team-grid">
+            <div class="agent-tile" data-agent="Email Agent"><div class="agent-avatar">✳</div><div class="agent-name">Email Agent</div><div class="agent-role">Triages signals, orders & alerts</div></div>
+            <div class="agent-tile" data-agent="Researcher"><div class="agent-avatar">✳</div><div class="agent-name">Researcher</div><div class="agent-role">Market news for your symbols</div></div>
+            <div class="agent-tile" data-agent="Strategist"><div class="agent-avatar">✳</div><div class="agent-name">Strategist</div><div class="agent-role">Risk review of positions</div></div>
+            <div class="agent-tile selected" data-agent="Editor"><div class="agent-avatar">✳</div><div class="agent-name">Editor</div><div class="agent-role">Writes your briefing</div></div>
+        </div>
+
+        <section class="card">
+            <div class="card-header status-line">
+                <h2 id="report-title">Morning briefing</h2>
+                <span class="meta" id="meta"></span>
+                <button class="btn btn-primary btn-sm" id="run-btn" onclick="runStandup()" {% if not configured %}disabled{% endif %} style="margin-left:auto;width:auto">Start meeting now</button>
+            </div>
+            <div class="card-body">
+                <div id="error" class="alert alert-error" style="display:none"></div>
+                <div id="briefing" class="briefing"><p class="meta">No briefing yet. Press "Start meeting now" to hear from the team.</p></div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        let data = null;
+        let selected = 'Editor';
+        const workingMap = {
+            'Email Agent and Researcher are working': ['Email Agent', 'Researcher'],
+            'Strategist is reviewing positions': ['Strategist'],
+            'Editor is writing the briefing': ['Editor'],
+        };
+
+        function esc(s) { return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+        function inline(s) {
+            return s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+                    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+        }
+        function md(text) {
+            const out = []; let inList = false;
+            for (const raw of esc(text).split('\n')) {
+                const line = raw.trimEnd();
+                const li = line.match(/^\s*[-*]\s+(.*)/) || line.match(/^\s*\d+\.\s+(.*)/);
+                if (li) { if (!inList) { out.push('<ul>'); inList = true; } out.push('<li>' + inline(li[1]) + '</li>'); continue; }
+                if (inList) { out.push('</ul>'); inList = false; }
+                const h = line.match(/^(#{1,3})\s+(.*)/);
+                if (h) out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
+                else if (line) out.push('<p>' + inline(line) + '</p>');
+            }
+            if (inList) out.push('</ul>');
+            return out.join('');
+        }
+
+        function render() {
+            if (!data) return;
+            const working = data.running ? (workingMap[data.current] || []) : [];
+            document.querySelectorAll('.agent-tile').forEach(t => {
+                t.classList.toggle('working', working.includes(t.dataset.agent));
+                t.classList.toggle('selected', t.dataset.agent === selected);
+            });
+            const btn = document.getElementById('run-btn');
+            if (btn) { btn.disabled = data.running || btn.hasAttribute('data-off'); btn.textContent = data.running ? 'Meeting in progress…' : 'Start meeting now'; }
+            const err = document.getElementById('error');
+            err.style.display = data.error ? 'block' : 'none';
+            err.textContent = data.error || '';
+
+            const b = data.briefing;
+            document.getElementById('report-title').textContent = selected === 'Editor' ? 'Morning briefing' : selected + ' report';
+            document.getElementById('meta').textContent = data.running ? (data.current || 'Working…')
+                : b ? 'Last meeting: ' + new Date(b.created_at).toLocaleString() + ' (' + b.trigger + ')' : '';
+            if (b) {
+                const r = b.reports.find(x => x.agent === selected);
+                document.getElementById('briefing').innerHTML = md(r ? r.text : b.summary);
+            }
+        }
+
+        async function refresh() {
+            const res = await fetch('/api/ai-team/briefing');
+            if (res.status === 401) { location.href = '/'; return; }
+            data = await res.json();
+            render();
+            setTimeout(refresh, data.running ? 3000 : 30000);
+        }
+
+        async function runStandup() {
+            const res = await fetch('/api/ai-team/run', { method: 'POST' });
+            const body = await res.json();
+            if (body.status !== 'started') { alert(body.message); return; }
+            data = Object.assign(data || {}, { running: true, current: 'Gathering account data', error: null });
+            render();
+            setTimeout(refresh, 1500);
+        }
+
+        document.querySelectorAll('.agent-tile').forEach(t => t.addEventListener('click', () => { selected = t.dataset.agent; render(); }));
+        {% if not configured %}document.getElementById('run-btn').setAttribute('data-off', '');{% endif %}
+        refresh();
+    </script>
+</body>
+</html>
